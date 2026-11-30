@@ -52,7 +52,7 @@ Before launching, in this order:
 Launch (in the background; a full run can take a long time):
 
 ```bash
-/storage/devel/etc/protemu/harnesses/harden_timed.sh \
+/storage/devel/etc/protemu/tools/harden_timed.sh \
     /storage/devel/etc/protemu/agents/probe/<name> <run-tag> [extra librelane arguments]
 ```
 
@@ -115,7 +115,7 @@ Start with `logs/<tag>.time.txt`: `librelane_exit=0` and `memwatch_exit=0` mean 
 
 ```bash
 # time and peak memory per step, longest steps last
-/storage/devel/etc/protemu/.venv/bin/python3 /storage/devel/etc/protemu/harnesses/step_times.py <working-copy> <tag>
+/storage/devel/etc/protemu/.venv/bin/python3 /storage/devel/etc/protemu/tools/step_times.py <working-copy> <tag>
 # all numbers of a completed run
 <working-copy>/runs/<tag>/final/metrics.json
 ```

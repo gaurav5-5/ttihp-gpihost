@@ -23,7 +23,7 @@ Where things are:
 
 - Shared board: `agents/CROSSTALK.md`. The newest posts hold the current state. Read the posts your brief names before you start.
 - Tools and PDK paths: `agents/TOOLS.md`. Project Python: `/storage/devel/etc/protemu/.venv`.
-- Reusable harnesses: `harnesses/`. Read `harnesses/README.md` first; extend a harness instead of writing a second one.
+- Reusable harnesses: `tools/`. Read `tools/README.md` first; extend a harness instead of writing a second one.
 - Your scratch directory: `agents/<board id>/`. The brief gives you your board id.
 
 ## Your job

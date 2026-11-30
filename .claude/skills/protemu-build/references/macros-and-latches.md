@@ -64,7 +64,7 @@ Placement rules that the recipe depends on:
 Check the power hookup alone before spending a full run:
 
 ```bash
-/storage/devel/etc/protemu/harnesses/harden_timed.sh <working-copy> <tag>-pdn --to Checker.PowerGridViolations
+/storage/devel/etc/protemu/tools/harden_timed.sh <working-copy> <tag>-pdn --to Checker.PowerGridViolations
 grep -c "LOOMPDN BAD" <working-copy>/logs/<tag>-pdn.flow.log      # must be 0
 grep "stripe(s)" <working-copy>/logs/<tag>-pdn.flow.log           # one line per supply pin, 3 per macro
 ```
