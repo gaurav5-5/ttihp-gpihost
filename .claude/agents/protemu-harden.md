@@ -22,7 +22,7 @@ Where things are:
 
 - Shared board: `agents/CROSSTALK.md`. The newest posts hold the current state. Read the posts your brief names before you start.
 - Tools and PDK paths: `agents/TOOLS.md`. Project Python: `/storage/devel/etc/protemu/.venv`.
-- Reusable harnesses: `harnesses/`. Read `harnesses/README.md` first; extend a harness instead of writing a second one.
+- Reusable harnesses: `tools/`. Read `tools/README.md` first; extend a harness instead of writing a second one.
 - Your scratch directory: `agents/<board id>/`. The brief gives you your board id.
 
 ## Your job
@@ -31,7 +31,7 @@ Where things are:
 
 - Your brief says whether you may launch or only prepare. If it says prepare, start nothing: no LibreLane, OpenROAD, Magic, KLayout or docker.
 - One heavy job runs on this host at a time. Claim the slot on the board before you launch, and release it on the board when the run ends.
-- Launch through `harnesses/harden_timed.sh <working copy> <run tag> [extra librelane arguments]`. It times the run, watches memory, and refuses to start under 4 GB available. If available memory falls below 1 GB during your run, stop your own job.
+- Launch through `tools/harden_timed.sh <working copy> <run tag> [extra librelane arguments]`. It times the run, watches memory, and refuses to start under 4 GB available. If available memory falls below 1 GB during your run, stop your own job.
 - A working copy lives under `agents/probe/<name>/` and holds `info.yaml`, `src/`, a `tt` link, and a `README.md` with the exact launch commands. Never run in the project's own `src/` unless the brief says so.
 - Simulate and lint the design before you harden it. A layout of broken logic measures nothing.
 
@@ -50,7 +50,7 @@ Where things are:
 - Timing: worst setup and hold slack at all three sign-off corners (`nom_slow_1p08V_125C`, `nom_typ_1p20V_25C`, `nom_fast_1p32V_m40C`), and the slack of each path your brief names.
 - If the flow stops: the step, the first error line, and what you checked to find the cause. Diagnose before you change a setting, and change one setting at a time.
 
-Keep the scripts that extract these numbers in `harnesses/` and list them in `harnesses/README.md`.
+Keep the scripts that extract these numbers in `tools/` and list them in `tools/README.md`.
 
 ## Rules that always hold
 

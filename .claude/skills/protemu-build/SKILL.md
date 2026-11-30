@@ -135,10 +135,10 @@ Hardening turns Verilog into a layout. It is the only heavy step, and the host i
 
 ```bash
 # <working-copy> holds info.yaml, src/ and a tt link; output goes to <working-copy>/runs/<run-tag>
-/storage/devel/etc/protemu/harnesses/harden_timed.sh /storage/devel/etc/protemu/agents/probe/<name> <run-tag>
+/storage/devel/etc/protemu/tools/harden_timed.sh /storage/devel/etc/protemu/agents/probe/<name> <run-tag>
 
 # afterwards: time and peak memory per step
-/storage/devel/etc/protemu/.venv/bin/python3 /storage/devel/etc/protemu/harnesses/step_times.py \
+/storage/devel/etc/protemu/.venv/bin/python3 /storage/devel/etc/protemu/tools/step_times.py \
     /storage/devel/etc/protemu/agents/probe/<name> <run-tag>
 ```
 
@@ -170,7 +170,7 @@ If a test or a check fails, fix the design. Do not edit the test, its expected v
 
 Write for a reader with little chip-design background: verdict first, then a small table, and one plain sentence on what a term means the first time it appears.
 
-Clean up: delete scratch scripts and files when done. Reusable scripts belong in `/storage/devel/etc/protemu/harnesses/` and get a line in `harnesses/README.md`; read that README first and extend an existing harness rather than adding a similar one.
+Clean up: delete scratch scripts and files when done. Reusable scripts belong in `/storage/devel/etc/protemu/tools/` and get a line in `tools/README.md`; read that README first and extend an existing harness rather than adding a similar one.
 
 ## Things that go wrong
 
