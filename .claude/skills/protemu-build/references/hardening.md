@@ -152,7 +152,7 @@ DRC (design rule check) asks whether the layout obeys the factory's geometric ru
 | Check | Where | State for this project |
 |---|---|---|
 | Magic DRC | flow step `magic-drc` | **Off for prototype runs** (`"RUN_MAGIC_DRC": 0`). It is slow on this process and the precheck does not use it for IHP: in `tt/precheck/precheck.py` the "Magic DRC" entry is limited to `sky130A` |
-| KLayout DRC in the flow | `RUN_KLAYOUT_DRC` | 0 in the Tiny Tapeout template. May be turned on in a working copy (as `sram-3x` does) |
+| KLayout DRC in the flow | `RUN_KLAYOUT_DRC` | 0 in the Tiny Tapeout template. May be turned on in a working copy (as `sram-3x` does); it took 6.5 minutes and 5.1 GB there, on all cores, so it is affordable where Magic DRC is not |
 | Tiny Tapeout precheck: "KLayout SG13CMOS5L DRC" and the other precheck tests | `tt/precheck/precheck.py`, also run by the GitHub `gds.yaml` workflow | **The gate for submission** |
 
 Consequences:
