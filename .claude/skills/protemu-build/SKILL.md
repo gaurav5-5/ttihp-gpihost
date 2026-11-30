@@ -111,7 +111,15 @@ Then check that nothing was optimised away, which happens silently when an outpu
 
 The script was checked against the numbers already on the board: `pin_slice` 622.34, `step_timer` 7,655.48, `match_row` N=24 524.25, `latch_words` 67,557.37, `tt_um_latch_probe` 96,043.79. All match.
 
-**What this number is.** Cell area at the typical corner, before placement: no wires, no clock tree, no buffers, no timing. Placed area is larger. A competitor's measured growth on this process is ×1.16 to ×1.31; our own figure will come from the hardening probes (see the board). The working logic budget is about 330,000 to 435,000 µm² of synthesis area with three 512x32 SRAM macros in the tile.
+**What this number is.** Cell area at the typical corner, before placement: no wires, no clock tree, no buffers, no timing. Placed area is larger, and by more than one expects. Our one measurement so far (probe `harden-8x4`, eight `pe0_48` engines, 20 ns, 1 Dec 2026):
+
+| Stage | Area, µm² | Against this script |
+|---|---|---|
+| This script (standalone yosys) | 538,944 | ×1.00 |
+| The flow's own synthesis report | 684,584 | ×1.27 (includes 6,152 tie cells) |
+| Placed and routed, without fill | 832,434 | ×1.54 |
+
+Most of the growth is buffers: 19,537 of them, including a hold buffer on nearly every flip-flop. It is one design at one density; the fit-probe grid (`agents/probe/fit/`) will give more points. A competitor reports ×1.16 to ×1.31 from their flow's synthesis figure to placed, which agrees with our ×1.22 for that same step. When you compare a number from this script with a budget, say which of the three stages the budget is in. The working logic budget is about 330,000 to 435,000 µm² of synthesis area with three 512x32 SRAM macros in the tile.
 
 Always give the conditions with the number: "typical corner, cell area only, before placement" (section 6). The growth factor is for a whole placed design; do not multiply a single block by it and present the result as that block's size. If a rough placed figure helps the reader, label it an estimate and name the factor.
 

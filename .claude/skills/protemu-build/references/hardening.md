@@ -92,8 +92,9 @@ Useful stopping points:
 |---|---|---|
 | Are the macros placed and the power grid connected? | `Checker.PowerGridViolations` | under a minute (28 s for `sram-3x`) |
 | Does it fit and place? | `OpenROAD.GlobalPlacement` | short |
-| Routed timing at all corners | `OpenROAD.STAPostPNR` | most of the run, but skips stream-out, DRC and LVS |
-| Everything | (no `--to`) | full run |
+| Timing before detailed routing (estimate, typical corner only) | `OpenROAD.STAMidPNR-3` | about 9.5 min for a tile 69% full |
+| Routed timing at all corners | `OpenROAD.STAPostPNR` | about 54 min for a tile 69% full (detailed routing is 44 min of it); skips stream-out, DRC and LVS |
+| Everything | (no `--to`) | full run; with Magic DRC on, the 69%-full tile was still in that one step after 75 min |
 
 A run stopped with `--to` has no `final/` directory and proves nothing about the steps it skipped. Say how far it ran.
 
