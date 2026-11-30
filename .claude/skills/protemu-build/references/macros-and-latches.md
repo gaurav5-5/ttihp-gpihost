@@ -69,7 +69,16 @@ grep -c "LOOMPDN BAD" <working-copy>/logs/<tag>-pdn.flow.log      # must be 0
 grep "stripe(s)" <working-copy>/logs/<tag>-pdn.flow.log           # one line per supply pin, 3 per macro
 ```
 
-Verified on this host for four macros: 12 of 12 supply pins with 6 stripes each, no `LOOMPDN BAD`, 0 power-grid violations, 28 s. Not yet verified here: a full run with macros, timing of macro paths, LVS and DRC. If the Tcl method fails on a newer LibreLane, `agents/probe/sram-3x/variants/official-plugin/` holds the method of the official Tiny Tapeout SRAM example.
+Verified on this host for four macros: 12 of 12 supply pins with 6 stripes each, no `LOOMPDN BAD`, 0 power-grid violations, 28 s.
+
+The full run of that probe (`sram-3x`, tag `sram3x-20`, 20 ns, 1 Dec 2026) also passed: all 72 steps in 12 min 49 s, routing DRC 0, in-flow KLayout DRC 0 (6.5 min of the run, 5.1 GB peak), LVS match, no setup or hold violation at any corner. The loop from a macro's output to its own address through one multiplexer has +12.3 ns of slack at the slow corner (about 130 MHz). What it showed besides:
+
+- **Macros cost hold buffers.** 284 macro input pins failed hold after the clock tree and were fixed with 291 buffers, 20% of that small design's cell area. Budget for it.
+- Max-capacitance and max-slew warnings on macro `A_DOUT` pins (0.07 to 0.10 pF against a 0.064 pF limit). The flow continues; buffer macro outputs close to the macro.
+- 51 Magic "illegal overlap" messages (the macro's Metal4 obstruction under the power stripes); expected with this recipe, KLayout DRC is clean.
+- LVS treats each macro as an empty box, so it may not catch swapped macro pins. Simulation with the PDK models is the check for that.
+
+Not yet verified here: the Tiny Tapeout precheck on a layout with macros, a gate-level simulation, a 16.67 ns run. If the Tcl method fails on a newer LibreLane, `agents/probe/sram-3x/variants/official-plugin/` holds the method of the official Tiny Tapeout SRAM example.
 
 In the timing reports, read the paths that start at `sramN/A_DOUT[*]` and those that end at `sramN/A_ADDR[*]` or `A_DIN[*]`, at the slow corner for setup and for hold as well (the macro's hold requirement is up to 1.38 ns).
 
