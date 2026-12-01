@@ -70,7 +70,10 @@ for p in "$outdir" "$@"; do
     esac
 done
 
-# The order matters: simplemap must run before dfflibmap, otherwise flip-flops stay unmapped.
+# The generic part is yosys' own "synth -flatten" (the same passes the flow's synthesis is built on),
+# so that flip-flops are simple cells before dfflibmap and wide multiplexers, shifts and part selects
+# are optimised the way the flow does it. A hand-written pass list used here until 1 Dec 2026 skipped
+# those optimisations and overstated a variable part select like flat[idx*W +: W] about tenfold.
 # The design is flattened so that the statistics are one block. The PDK latch map turns inferred
 # latches into library latches; it changes nothing in a design without latches.
 {
@@ -82,14 +85,7 @@ done
         echo "chparam $chparam $top"
     fi
     echo "hierarchy -check -top $top"
-    echo "flatten"
-    echo "proc; opt"
-    echo "alumacc; opt"
-    echo "techmap"
-    echo "opt"
-    echo "techmap -map +/pmux2mux.v"
-    echo "opt"
-    echo "simplemap"
+    echo "synth -flatten"
     echo "techmap -map $LATCH_MAP"
     echo "dfflibmap -liberty $LIB"
     echo "abc -liberty $LIB"
