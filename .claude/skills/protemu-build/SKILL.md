@@ -96,30 +96,30 @@ Output:
 
 ```
 top=step_timer name=step_timer
-area_um2=7655.482800 cells=640 flops=34 latches=0 unmapped=0
+area_um2=7795.834200 cells=666 flops=34 latches=0 unmapped=0
 ```
 
 The script exists because three things go wrong when the yosys script is written by hand:
 
-1. **`simplemap` must run before `dfflibmap`.** Without it flip-flops stay as internal yosys cells, have no area, and the number comes out far too small without any error.
+1. **The generic synthesis must be yosys' own `synth -flatten`, before `dfflibmap`.** With `dfflibmap` on unprepared logic, flip-flops stay as internal yosys cells, have no area, and the number comes out far too small without any error. A shortened hand-written pass list (used in this script until 1 Dec 2026) gave valid-looking numbers but skipped yosys' shift and multiplexer optimisations: a variable part select `flat[idx*W +: W]` came out about ten times too large, which overstated one whole design by 20 % while leaving others within 2 %.
 2. **Inferred latches need the PDK latch map** (`$PDK_DIR/libs.tech/librelane/sg13cmos5l_stdcell/latch_map.v`). The script applies it always; it changes nothing when there are no latches.
 3. **YoWASP yosys cannot read `/tmp`.** It runs in a sandbox with its own `/tmp`, and reports `Can't open script file`. Sources and the output directory must be under the project. The script refuses `/tmp` paths.
 
 `unmapped` must be 0; anything else means some logic was not turned into library cells and the area is invalid (exit status 1).
 
-Then check that nothing was optimised away, which happens silently when an output is unconnected or an input is tied off. Count the register bits in the RTL (the widths of every `reg` assigned in a clocked `always` block) and compare with `flops`; for `lfsr_unit`, `reg [31:0] sr` gives 32 and the script reports `flops=32`. A lower count means part of the design is missing from the number.
+Then check that nothing was optimised away, which happens silently when an output is unconnected or an input is tied off. Count the register bits in the RTL (the widths of every `reg` assigned in a clocked `always` block) and compare with `flops`; for `lfsr_unit`, `reg [31:0] sr` gives 32 and the script reports `flops=32`. A lower count means part of the design is missing from the number. A count a few higher is normal when yosys recodes a state machine (the log says `Found FSM state register`); say so when you report it.
 
-The script was checked against the numbers already on the board: `pin_slice` 622.34, `step_timer` 7,655.48, `match_row` N=24 524.25, `latch_words` 67,557.37, `tt_um_latch_probe` 96,043.79. All match.
+Reference values with the current script (re-measured 1 Dec 2026): `pin_slice` 620.52, `step_timer` 7,795.83, `match_row` N=24 524.25, `lfsr_unit` 6,736.91, `latch_words` 67,557.37 (2,048 latches), `tt_um_latch_probe` 96,864.50. Numbers posted on the board up to [114] came from the older pass list: for logic without variable part selects they differ by under 2.5 % (rule-table automaton 89,155 then, 87,091 now; pool core 82,481 then, 82,228 now); the time-slice core of [088] was overstated (152,982 then, 121,571 now; all five additions 171,647 then, 140,602 now). When you compare with an older number, re-run it or say which script it came from.
 
 **What this number is.** Cell area at the typical corner, before placement: no wires, no clock tree, no buffers, no timing. Placed area is larger, and by more than one expects. Our one measurement so far (probe `harden-8x4`, eight `pe0_48` engines, 20 ns, 1 Dec 2026):
 
 | Stage | Area, µm² | Against this script |
 |---|---|---|
-| This script (standalone yosys) | 538,944 | ×1.00 |
-| The flow's own synthesis report | 684,584 | ×1.27 (includes 6,152 tie cells) |
-| Placed and routed, without fill | 832,434 | ×1.54 |
+| This script (standalone yosys) | 534,097 | ×1.00 |
+| The flow's own synthesis report | 684,584 | ×1.28 (includes 6,152 tie cells) |
+| Placed and routed, without fill | 832,434 | ×1.56 |
 
-Most of the growth is buffers: 19,537 of them, including a hold buffer on nearly every flip-flop. It is one design at one density; the fit-probe grid (`agents/probe/fit/`) will give more points. A competitor reports ×1.16 to ×1.31 from their flow's synthesis figure to placed, which agrees with our ×1.22 for that same step. When you compare a number from this script with a budget, say which of the three stages the budget is in. The working logic budget is about 330,000 to 435,000 µm² of synthesis area with three 512x32 SRAM macros in the tile.
+Most of the growth is buffers: 19,537 of them, including a hold buffer on nearly every flip-flop. The fit-probe grid (`agents/probe/fit/`, `agents/probe/fit-c/`, 1 Dec 2026) adds: flow synthesis is ×1.12 to ×1.25 of this script's figure, placed cells ×1.21 to ×1.27 of the flow's figure, hold buffers alone 12 to 17 % of placed cell area. A competitor reports ×1.16 to ×1.31 from their flow's synthesis figure to placed. When you compare a number from this script with a budget, say which of the three stages the budget is in. **There is no single logic budget:** what fits depends on the kind of logic and on the macros. Measured to the global-routing estimate at density 55, macros in one row: match-row logic passes at 480,000 µm² (old-script figure) with three 512x32 macros; logic built on 64:1 selectors passes at 380,000 and fails at 430,000; two time-slice engines with one 256x32 macro pass at 403,000 with the tile 53 % full.
 
 Always give the conditions with the number: "typical corner, cell area only, before placement" (section 6). The growth factor is for a whole placed design; do not multiply a single block by it and present the result as that block's size. If a rough placed figure helps the reader, label it an estimate and name the factor.
 
@@ -172,7 +172,7 @@ A number without its conditions gets reused wrongly later, and the owner makes a
 
 Example:
 
-> `step_timer` with capture register: **7,655.48 µm²**, 640 cells, 34 flip-flops. Typical corner, cell area only, before placement. `synth_area.sh`, log `agents/<you>/synth/step_timer.log`. `[VERIFIED-LOCAL]`. Timing: untested (needs a hardening run).
+> `step_timer` with capture register: **7,795.83 µm²**, 666 cells, 34 flip-flops. Typical corner, cell area only, before placement. `synth_area.sh`, log `agents/<you>/synth/step_timer.log`. `[VERIFIED-LOCAL]`. Timing: untested (needs a hardening run).
 
 If a test or a check fails, fix the design. Do not edit the test, its expected values, or a checker setting to get past it; if you think the check is wrong, show the evidence and ask.
 
@@ -186,7 +186,7 @@ Clean up: delete scratch scripts and files when done. Reusable scripts belong in
 |---|---|---|
 | `yosys: command not found` | No native yosys | Use `.venv/bin/yowasp-yosys` or `synth_area.sh` |
 | `Can't open script file` from yosys | Path under `/tmp` | Work under the project tree |
-| Area far too small, flip-flops missing from the cell list | `dfflibmap` ran without `simplemap` first | Use `synth_area.sh` |
+| Area far too small, flip-flops missing from the cell list | `dfflibmap` ran on logic that was not synthesised first | Use `synth_area.sh` |
 | `unmapped` not 0 | Latches or memories not mapped, or a black box | For latches check the latch map ran; a `reg` array becomes flip-flops, large ones belong in SRAM |
 | A `/storage/devel/etc/...` path "does not exist" | You are in a sandbox that cannot see sibling directories | Do not conclude it is missing; see the note at the top of `agents/TOOLS.md` |
 | `harden_timed.sh` waits, then refuses | Under 4 GB available | Another job is running, or the owner's work needs the memory. Wait; do not lower the limit |
