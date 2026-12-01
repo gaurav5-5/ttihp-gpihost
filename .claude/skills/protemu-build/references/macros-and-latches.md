@@ -101,7 +101,7 @@ A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² 
 2. **Timing repair.** Latch data pins show 0.000 slack by design, and the post-clock-tree resizer will work on them for hours (a competitor measured 3 h 21 min against 9.5 s with the fix). Set in `src/config.json`:
    - `PNR_SDC_FILE`: a copy of LibreLane's `base.sdc` plus one line, `set_false_path -setup -to [all_registers -level_sensitive -data_pins]` (ready-made: `latch_table/pnr.sdc`, copied from LibreLane 3.1.0.dev4);
    - `SIGNOFF_SDC_FILE`: the plain `base.sdc`, so sign-off timing still checks everything.
-3. **Density and routing.** Latch arrays with a read multiplexer are wire-heavy and Metal3 fills first. Start `PL_TARGET_DENSITY_PCT` near 42, not 60, and set `DRT_OPT_ITERS` small (8) so a hopeless route ends instead of running for hours.
+3. **Density and routing.** Latch arrays with a read multiplexer are wire-heavy and Metal3 fills first. Start `PL_TARGET_DENSITY_PCT` near 42, not 60. **Leave `DRT_OPT_ITERS` at the flow default (64).** The recipe we copied set it to 8 "so a hopeless route ends early"; measured here, 8 stops the router one pass short on the gated-clock nets (each drives 64 latch gate pins): 41 routing errors and an LVS mismatch on one of those nets, while the default clears them at pass 9 and LVS matches.
 
 **Checks after a run:**
 
@@ -109,4 +109,6 @@ A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² 
 - Confirm the real clock gate was used, not the behavioural branch: yosys defines `SYNTHESIS` itself, but verify by finding `sg13cmos5l_lgcp_1` in the netlist.
 - Read flop-to-flop slack and the hold report of the array. Ignore the 0.000 on latch data pins.
 
-Measured so far (synthesis only, `[VERIFIED-LOCAL]`): a 32 x 64 table is 67,557 µm² write-only (33.0 µm² per bit) and 94,203 µm² with a 32:1 read port (46.0 per bit). Not yet verified here: that this recipe passes lint, placement, routing and precheck in our flow; it is taken from a competitor's passing design.
+Measured (`[VERIFIED-LOCAL]`): in synthesis a 32 x 64 table is 67,557 µm² write-only (33.0 µm² per bit) and 94,203 µm² with a 32:1 read port (46.0 per bit).
+
+Verified through our whole flow, 1 Dec 2026 (probe `agents/probe/latch-table/`, run `lt-drt64`, 2,048 latches, 32 clock gates, 20 ns): lint passes with the inline waivers and `LINTER_ERROR_ON_LATCH` left on; the post-clock-tree resizer takes 5 s with `pnr.sdc`; all latches and one `sg13cmos5l_lgcp_1` per word are in the flow netlist; global-route overflow 0; routing DRC 0; KLayout DRC 0; LVS match; antenna 0; hold +0.61 / +0.28 / +0.09 ns (slow / typ / fast). Placed, the whole probe is 62 µm² per stored bit, and it needs almost no hold buffers (68, under 1 % of cell area, against 12 to 17 % in flip-flop designs). Two things to know when reading its timing: the standard report shows setup 0.000 on every latch data pin (time borrowing, by design), so query the flop-to-latch, latch-to-flop and flop-to-flop paths by name (`agents/probe/latch-table/src/latch_paths.tcl`); and a latch has no reset, so either the host writes every word or the design sweeps all words to 0 while reset is held, which needs a clock edge during reset (`agents/probe/fit-cl/`, board [139]). Not verified: the Tiny Tapeout precheck on a latch design.
