@@ -17,24 +17,17 @@ Read this before you prepare or launch a hardening run.
 A working copy is a small project root of its own. The harness checks for `info.yaml` and `tt/tt_tool.py`.
 
 ```
-agents/probe/<name>/
+<working-copy>/
   info.yaml          tiles "8x4", top_module, source_files (must list every file in src/ that is compiled)
   src/config.json    flow settings (start from the main tree's src/config.json)
   src/*.v            the design; the top module name must equal top_module in info.yaml
-  tt -> ../../../tt  link to the Tiny Tapeout tools
+  tt -> $ROOT/tt     link to the Tiny Tapeout tools
   README.md          what the run is for, the launch command, what to read in the result
 ```
 
 `src/user_config.json` and `src/config_merged.json` are written by the harness on every launch (`tt_tool.py --create-user-config`). Do not edit them; edit `src/config.json`.
 
-Existing working copies to copy from:
-
-| Copy | What it is |
-|---|---|
-| `agents/probe/harden-8x4/` | eight `pe0_48` engines, no macros; the wall-clock probe |
-| `agents/probe/sram-3x/` | three 512x32 macros and one 256x32, with power hookup |
-| `agents/probe/sram-e2/` | four SRAM timing paths |
-| `agents/probe/fit/` | fit-probe grid (area against macro count) |
+A complete set of flow files to copy from is in `$ROOT/rtl/`: `config.json` (one SRAM macro, latch settings), `pdn_cfg.tcl`, `pnr.sdc` and `base.sdc`.
 
 In a prototype working copy set `"RUN_MAGIC_DRC": 0` in `src/config.json` (section 5).
 
@@ -46,14 +39,13 @@ Before launching, in this order:
 
 1. Simulate and lint the design (cheap failures first).
 2. Run `synth_area.sh` on the top module. If the area is far above what the tile can hold, the run will fail in placement after wasting time.
-3. Check the slot: `docker ps` shows no `librelane` container, and the board (`agents/CROSSTALK.md`) shows nobody holding the heavy-job slot. Post that you are taking it.
+3. Check the slot: `docker ps` shows no `librelane` container, and nobody who shares the host holds the heavy-job slot. Tell them that you are taking it.
 4. Check memory: `free -m`. The harness wants 4,000 MB available and waits up to five minutes for it, then exits with status 4.
 
 Launch (in the background; a full run can take a long time):
 
 ```bash
-/storage/devel/etc/protemu/tools/harden_timed.sh \
-    /storage/devel/etc/protemu/agents/probe/<name> <run-tag> [extra librelane arguments]
+$ROOT/tools/harden_timed.sh <working-copy> <run-tag> [extra librelane arguments]
 ```
 
 What the harness does: writes the merged config, starts the memory watcher, deletes `runs/<run-tag>` if it exists, runs LibreLane in docker, then writes a summary. A run tag is therefore single-use: pick a new tag for each run you want to keep (`full20`, `sram3x-16p67`).
@@ -116,7 +108,7 @@ Start with `logs/<tag>.time.txt`: `librelane_exit=0` and `memwatch_exit=0` mean 
 
 ```bash
 # time and peak memory per step, longest steps last
-/storage/devel/etc/protemu/.venv/bin/python3 /storage/devel/etc/protemu/tools/step_times.py <working-copy> <tag>
+$ROOT/.venv/bin/python3 $ROOT/tools/step_times.py <working-copy> <tag>
 # all numbers of a completed run
 <working-copy>/runs/<tag>/final/metrics.json
 ```
@@ -161,7 +153,7 @@ Consequences:
 - Do not turn Magic DRC back on to "be safe", and do not stop a running flow to change it. The owner decides when it returns (planned: at MVP).
 - Before anything is called ready for submission, the precheck must pass on the final GDS.
 
-Running the precheck locally: `precheck.py` takes `--gds <file.gds>` and reads `PDK_ROOT` and `PDK` from the environment. It builds paths as `$PDK_ROOT/$PDK/libs.tech/...`, so its `PDK_ROOT` must be the directory that directly contains `ihp-sg13cmos5l/` (the long `.../versions/89d42ee6.../` path), not `/storage/devel/etc/TinyTapeout/pdk`, which holds only `ciel/`. It calls the `klayout` and `magic` programs, which on this host exist only inside the LibreLane docker image, so it cannot run from the plain venv. As of 1 Dec 2026 a local precheck run has not been completed here; `agents/probe/harden-8x4/precheck/` holds the setup being prepared. Look on the board for the working command before writing your own, and report the precheck as "untested" until then.
+Running the precheck locally: `precheck.py` takes `--gds <file.gds>` and reads `PDK_ROOT` and `PDK` from the environment. It builds paths as `$PDK_ROOT/$PDK/libs.tech/...`, so its `PDK_ROOT` must be the directory that directly contains `ihp-sg13cmos5l/` (in a ciel store that is the long `.../versions/<hash>/` path), not the top of the store, which holds only `ciel/`. It calls the `klayout` and `magic` programs, which on this host exist only inside the LibreLane docker image, so it cannot run from the plain venv. `$ROOT/tools/precheck/run_precheck.sh` runs it locally in a container with a time limit; `tools/README.md` describes its use, its exit codes and what a pass means. Report the precheck as "untested" until you have run it on the layout in question.
 
 ## 6. Gate-level test
 
@@ -172,13 +164,13 @@ A gate-level test simulates the netlist that came out of hardening instead of th
 ```bash
 # in a working copy that has test/ and a completed run
 cp runs/<tag>/final/pnl/<top>.pnl.v test/gate_level_netlist.v
-cd test && PATH=/storage/devel/etc/protemu/.venv/bin:$PATH \
+cd test && PATH=$ROOT/.venv/bin:$PATH \
     PDK_ROOT=<directory that contains ihp-sg13cmos5l/> make -B GATES=yes
 ```
 
-The Makefile adds the PDK cell models from `$(PDK_ROOT)/$(PDK)/libs.ref/...`, so `PDK_ROOT` here must be the directory that directly contains `ihp-sg13cmos5l/` (the `$PDK_DIR` parent from the main guide), not `/storage/devel/etc/TinyTapeout/pdk`.
+The Makefile adds the PDK cell models from `$(PDK_ROOT)/$(PDK)/libs.ref/...`, so `PDK_ROOT` here must be the directory that directly contains `ihp-sg13cmos5l/` (the `$PDK_DIR` parent from the main guide), not the top of a ciel store.
 
-This has not been run on this host yet. `test/README.md` still names the older path `runs/wokwi/results/final/verilog/gl/`; with LibreLane 3 the netlists are in `final/nl/` and `final/pnl/`. Which of the two the simulation needs (with or without power pins) is unverified: try `pnl` first, and report what worked on the board so this file can be corrected.
+This has not been run on this host yet. `test/README.md` still names the older path `runs/wokwi/results/final/verilog/gl/`; with LibreLane 3 the netlists are in `final/nl/` and `final/pnl/`. Which of the two the simulation needs (with or without power pins) is unverified: try `pnl` first, and report what worked so this file can be corrected.
 
 ## 7. When the flow stops
 

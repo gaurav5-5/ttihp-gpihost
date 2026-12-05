@@ -9,12 +9,46 @@
 #   -D          Verilog define passed to read_verilog
 #
 # Typical corner liberty, cell area only: no wires, no timing, before placement.
-# Exit status: 0 on success; 1 if yosys failed or left unmapped cells; 2 on bad usage;
+# Environment: PDK_ROOT (the directory of the PDK store) and PDK (default ihp-sg13cmos5l), or PDK_DIR
+# (the PDK directory itself); YOSYS (default: yowasp-yosys of the repository venv, else yowasp-yosys or yosys on PATH).
+# Exit status: 0 on success; 1 if yosys failed or left unmapped cells; 2 on bad usage, no yosys or no PDK;
 #              3 if less than 1500 MB of memory is available.
 set -u
 
-YOSYS=${YOSYS:-/storage/devel/etc/protemu/.venv/bin/yowasp-yosys}
-PDK_DIR=${PDK_DIR:-/storage/devel/etc/TinyTapeout/pdk/ciel/ihp-sg13/versions/89d42ee6d2fd9b50b86a1aada6fee6673c3e6008/ihp-sg13cmos5l}
+ROOT=$(realpath "$(dirname "$(realpath "$0")")/../../../..")
+YOSYS=${YOSYS:-}
+if [ -z "$YOSYS" ]; then
+    if [ -x "$ROOT/.venv/bin/yowasp-yosys" ]; then
+        YOSYS=$ROOT/.venv/bin/yowasp-yosys
+    else
+        YOSYS=$(command -v yowasp-yosys || command -v yosys || true)
+    fi
+fi
+if [ -z "$YOSYS" ]; then
+    echo "synth_area.sh: no yosys found (set YOSYS)" >&2
+    exit 2
+fi
+PDK=${PDK:-ihp-sg13cmos5l}
+PDK_DIR=${PDK_DIR:-}
+if [ -z "$PDK_DIR" ]; then
+    if [ -z "${PDK_ROOT:-}" ]; then
+        echo "synth_area.sh: set PDK_ROOT to the directory of the PDK store (or PDK_DIR to the PDK directory)" >&2
+        exit 2
+    fi
+    if [ -d "$PDK_ROOT/$PDK/libs.ref" ]; then
+        PDK_DIR=$PDK_ROOT/$PDK
+    else
+        for d in "$PDK_ROOT"/ciel/*/versions/*/"$PDK"; do
+            if [ -d "$d/libs.ref" ]; then
+                PDK_DIR=$d
+            fi
+        done
+    fi
+fi
+if [ -z "$PDK_DIR" ]; then
+    echo "synth_area.sh: no $PDK directory under $PDK_ROOT" >&2
+    exit 2
+fi
 LIB=${LIB:-$PDK_DIR/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib}
 LATCH_MAP=${LATCH_MAP:-$PDK_DIR/libs.tech/librelane/sg13cmos5l_stdcell/latch_map.v}
 name=""
@@ -28,13 +62,13 @@ while getopts "n:o:c:D:" opt; do
         o) outdir=$OPTARG ;;
         c) chparam=$OPTARG ;;
         D) defines="$defines -D$OPTARG" ;;
-        *) sed -n '2,14p' "$0" >&2; exit 2 ;;
+        *) sed -n '2,16p' "$0" >&2; exit 2 ;;
     esac
 done
 shift $((OPTIND - 1))
 
 if [ "$#" -lt 2 ]; then
-    sed -n '2,14p' "$0" >&2
+    sed -n '2,16p' "$0" >&2
     exit 2
 fi
 top=$1
