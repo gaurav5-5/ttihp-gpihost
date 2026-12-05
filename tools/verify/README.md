@@ -1,0 +1,21 @@
+# tools/verify: verification suites of GPIHost
+
+Each suite reads the design from `rtl/` only, writes its outputs to `out/` beside its entry script, prints one line per
+check and a final count, and exits non-zero on any failure. Tools are found on `PATH`; a suite that needs the PDK reads
+`PDK_ROOT` and `PDK` (default `ihp-sg13cmos5l`). Each directory has a `README.md` with its tools, run time and limits.
+
+| Suite | What it proves | Command |
+|---|---|---|
+| `shell/` | Host link, configuration bridge, stream FIFOs and pin matrix each behave as specified in RTL simulation, including deliberately broken variants being caught and the open-drain rule of the pin matrix | `tools/verify/shell/run_all.sh` |
+| `blocks/` | The engine blocks (time-slice core, SRAM and latch slot tables, lookup) and the LUT fabric behave as specified in RTL simulation | `tools/verify/blocks/run_blocks.sh` |
+| `top/` | The chip top lints clean, elaborates with one SRAM macro and 148 hold-delay cells, and the smoke frame list of the cocotb test is what the toolchain writes | `tools/verify/top/run_top_checks.sh` |
+| `protocols/` | Protocol scenarios (programs, host frames, pin stimulus) give the same results on the RTL and on the reference model in `tools/gpihost` | `tools/verify/protocols/run_all.sh` |
+
+Related checks outside this directory:
+
+| Where | What it proves | Command |
+|---|---|---|
+| `test/` | cocotb test of the whole chip through its pins: power-on pad safety, program load with every frame answered `0xA5`, E2, LUT fabric, pipe; also at gate level | `cd test && make` |
+| `tools/gpihost/` | Assembler, LUT mapper, frame packer and reference model | `pytest tools/gpihost` |
+| `tools/yosys_presynth_check.py` | The design passes the yosys check that stops the layout flow before synthesis | see `tools/README.md` |
+| `tools/precheck/` | Tiny Tapeout precheck on the GDS of a finished layout | see `tools/README.md` |

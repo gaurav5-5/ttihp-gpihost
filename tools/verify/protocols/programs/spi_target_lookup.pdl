@@ -1,0 +1,35 @@
+# spi_target_lookup.pdl : SPI target (mode 0, late chip select, 4 MHz) on E0 with the table lookup (ce_core A6).
+# The table sits at tlu base=2 (base=3 with 256 bytes collides with the E0/E1 next pointers; gpasm refuses it); the reply table is spi_reply.hex in this
+# directory: reply(cmd) = (37 cmd + 11) mod 256. All slots are 4096 clocks (MINSLOT holds); all moves are rows.
+# Pins: s0 = SS_n, s1 = SCK, s2 = MOSI, s3 = MISO. Needs the table lookup addition (ce_core parameter A6) only, not A4 or A5.
+# Status byte 0xA5: from the TX word register (host-written constant, MSB first), driven bit by bit on the SS fall and on SCK falls 1..7.
+# Reply byte: after the 8th SCK rise the row with "do=lookup" reads the macro word {base, cmd[7:2]}, takes byte lane cmd[1:0] and loads it
+# into the TX shift register; SCK falls 8..15 then drive it out MSB first. 6 slots, 8 rows, 4 cells, 1 timing set for 256 commands.
+# The bit-count line is a LEVEL that is still high in the first clock of the next SCK-high slot, so the second byte runs in its own
+# pair of slots (SHF2, SMP2) that have no bit-count row: otherwise the lookup would fire a second time at the 9th SCK rise.
+# The macro words come from the file named in the tlu statement (the host writes them through the raw window 0x300 + word).
+ctrl   pre=0 msb=1
+thr    8
+tlu    base=2 file=spi_reply.hex
+timing LONG period=64 ps=3          # 4096 clocks: every slot below is left by a row, this is only the time out
+char DATA e0=data
+char SMP  e0=smp
+char REL  e0=rel
+cell SSF  fn="a" a=f0               # SS falls
+cell SSR  fn="a" a=r0               # SS rises
+cell SCKR fn="a" a=r1               # SCK rises
+cell SCKF fn="a" a=f1               # SCK falls
+slot IDLE timing=LONG s3=REL next=IDLE   # SS high: MISO released
+slot SHF  timing=LONG s3=DATA next=SHF   # SCK low: the next TX bit was driven on entry; wait for the SCK rise
+slot SMP  timing=LONG s2=SMP next=SMP    # SCK high: MOSI was sampled on entry; wait for the SCK fall
+slot SMW  timing=LONG next=SMW           # 8th bit in, reply byte requested: wait for the SCK fall
+slot SHF2 timing=LONG s3=DATA next=SHF2  # second byte: as SHF
+slot SMP2 timing=LONG s2=SMP next=SMP2   # second byte: as SMP, without the bit-count row
+row scope=any  when=c:SSR  goto=IDLE do=clear    # SS rises: release MISO, clear the bit counter
+row scope=IDLE when=c:SSF  goto=SHF  do=pull     # SS falls: load the status word, drive its first bit
+row scope=SHF  when=c:SCKR goto=SMP
+row scope=SMP  when=bitcnt goto=SMW  do=lookup   # the 8th bit is in: look the reply byte up
+row scope=SMP  when=c:SCKF goto=SHF
+row scope=SMW  when=c:SCKF goto=SHF2
+row scope=SHF2 when=c:SCKR goto=SMP2
+row scope=SMP2 when=c:SCKF goto=SHF2

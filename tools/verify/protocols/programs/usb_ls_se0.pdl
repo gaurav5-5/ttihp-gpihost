@@ -1,0 +1,32 @@
+# usb_ls_se0.pdl : USB low-speed SE0 classified by its length, plus suspend by idle time. E0 at 50 MHz.
+# s0 = D+, s1 = D- (inputs); s2 = RESET out (high while a bus reset is seen), s3 = SUSPEND out.
+#   SE0 (D+ and D- low) shorter than 2.52 us: an EOP or a low-speed keep-alive: push one RX word (content unused).
+#   SE0 lasting 2.52 us or more: bus reset (USB 2.0 T_DETRST 2.5 us): RESET high until the SE0 ends.
+#   no bus activity (no edge on D+ or D-) for 3.03 ms: SUSPEND high until the next edge (USB 2.0 7.1.7.6: 3 ms).
+# pre=1: a slice is 2 clocks (ps=0) or 128 clocks (ps=3).
+ctrl   pre=1 msb=0
+
+timing T25  period=63                 # 126 clocks = 2.52 us
+timing TSUS period=37 ps=3            # 37 x 128 clocks; with rep=31: 32 x 4736 = 151552 clocks = 3.03 ms
+timing HOLD period=8                  # 16 clocks; the RESET / SUSPEND slots repeat forever until a row leaves
+
+char LOW  e0=d0
+char HIGH e0=d1
+
+cell SE0  fn="not a and not b" a=s0 b=s1
+cell NSE0 fn="a or b"          a=s0 b=s1
+cell ACT  fn="a or b or c or d" a=r0 b=f0 c=r1 d=f1
+
+slot IDLE timing=TSUS rep=31 s2=LOW s3=LOW next=IDLE
+slot SE   timing=T25  next=RST
+slot RST  timing=HOLD rep=forever s2=HIGH next=RST
+slot SUSP timing=HOLD rep=forever s3=HIGH next=SUSP
+
+row scope=IDLE when=c:SE0      goto=SE                # SE0 starts: measure it
+row scope=IDLE when=c:ACT      goto=IDLE              # bus activity: restart the suspend timer
+row scope=IDLE when=rep_done   goto=SUSP              # 3.03 ms without activity
+row scope=SE   when=c:NSE0     goto=IDLE do=push      # short SE0: EOP / keep-alive
+row scope=SE   when=rep_done   goto=RST               # still SE0 after 2.52 us: bus reset
+row scope=RST  when=c:NSE0     goto=IDLE
+row scope=SUSP when=c:SE0      goto=SE
+row scope=SUSP when=c:ACT      goto=IDLE

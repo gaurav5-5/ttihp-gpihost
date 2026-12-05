@@ -1,0 +1,53 @@
+# onewire_target.pdl : 1-Wire target on E0 at 50 MHz: reset recognised by its length, presence pulse, eight
+# write slots (the command byte, pushed to the host), eight read slots (a host TX byte, LSB first).
+# s0 = the line (in), s1 = the line (out, open drain: the pin matrix drives only low).
+# Times (DS18B20 / Maxim AN126 numbers, as in models/onewire.py): reset low >= 480 us (recognised at 304 us);
+# presence 30 us after the release, 120 us low; write slot sampled 30 us after the fall (write-1 low <= 15 us,
+# write-0 low >= 60 us); read slot: a 0 bit holds the line low from the fall to 30 us, a 1 bit leaves it released.
+# pre=49: a slice is 1 us (ps=0), 4 us (ps=1), 16 us (ps=2), 64 us (ps=3). Every slot is >= 1 us (MINSLOT holds).
+ctrl   pre=49 msb=0
+thr    8
+
+timing WAIT period=63 ps=3            # wait slots repeat forever; rows leave them
+timing TRST period=19 ps=2            # 304 us
+timing T30  period=30                 # 30 us
+timing TPP  period=30 ps=1            # 120 us
+timing T5   period=5
+timing T40  period=40
+timing T1   period=1
+timing TRD  period=40 e1=30 e2=20     # read slot: drive at 0, sample own line at 20 us, release at 30 us
+
+char REL  e0=rel
+char LOW  e0=d0
+char SMP  e0=smp
+char RDC  e0=data e1=rel
+char RSMP e2=smp
+
+cell FALL0 fn="a" a=f0
+cell RISE0 fn="a" a=r0
+
+slot RSTW timing=WAIT rep=forever s1=REL next=RSTW     # wait for a reset pulse (line released)
+slot RSTM timing=TRST next=RSTH                       # line low: is it a reset?
+slot RSTH timing=WAIT rep=forever next=RSTH           # reset recognised: wait for the release
+slot PD   timing=T30  next=PP                         # presence delay
+slot PP   timing=TPP  s1=LOW next=PR                  # presence pulse
+slot PR   timing=T5   s1=REL next=WI
+slot WI   timing=WAIT rep=forever next=WI             # write phase: wait for a slot start
+slot WS   timing=T30  next=WSS
+slot WSS  timing=T40  s0=SMP next=WI                  # sample the written bit 30 us after the fall
+slot RP   timing=T1   next=RQ
+slot RQ   timing=T1   next=RI
+slot RI   timing=WAIT rep=forever next=RI             # read phase: wait for a slot start
+slot RDX  timing=TRD  s0=RSMP s1=RDC next=RI
+
+row scope=RSTW when=c:FALL0  goto=RSTM
+row scope=RSTM when=c:RISE0  goto=RSTW                # short low: not a reset
+row scope=RSTM when=rep_done goto=RSTH
+row scope=RSTH when=c:RISE0  goto=PD
+row scope=PR   when=rep_done goto=WI do=clear         # clear the bit counter before the write phase
+row scope=WI   when=c:FALL0  goto=WS
+row scope=WSS  when=bitcnt   goto=RP do=push          # the command byte is in (bits 31:24): push it
+row scope=RP   when=rep_done goto=RQ do=pull          # load the reply byte from the TX FIFO
+row scope=RQ   when=rep_done goto=RI do=clear
+row scope=RI   when=c:FALL0  goto=RDX
+row scope=RDX  when=bitcnt   goto=RSTW                # eighth read slot sampled: back to idle (RSTW releases)

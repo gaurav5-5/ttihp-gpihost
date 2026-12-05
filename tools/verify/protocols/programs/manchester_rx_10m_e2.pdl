@@ -1,0 +1,21 @@
+# manchester_rx_10m_e2.pdl : Manchester receive at 10 Mbit/s on E2 (the latch-slot engine, 1-clock MINSLOT), one program
+# for both a 40 MHz clock (bit = 4 clocks) and a 60 MHz clock (bit = 6 clocks). Same method as
+# manchester_rx_1m.pdl: classify each edge by the time since the last accepted edge. Convention: IEEE 802.3 (1 = low then high, the data bit is the level after the mid-bit edge),
+# line idles low, the first bit of a frame is 1. pre=0: a slice is one clock.
+#   accepted (mid-bit) edge: 4 or more clocks after the last accepted edge (40 MHz: mid 4, boundary 2;
+#                            60 MHz: mid 6, boundary 3); end of frame: no accepted edge for 8 clocks.
+# msb=1: each sampled bit shifts in at bit 0, so the word holds the last 32 bits of the frame, first bit highest.
+ctrl   pre=0 msb=1
+
+timing ONE period=1
+timing M   period=8 e1=2       # measured: a row with window e1e2 first fires on an edge e1 + 2 clocks after the slot (re)start
+
+char SMP e0=smp
+
+cell EDGE0 fn="a or b" a=r0 b=f0
+
+slot IDLE timing=ONE start=c:EDGE0 next=M
+slot M    timing=M s0=SMP next=IDLE
+
+row scope=M when=c:EDGE0 window=e1e2 goto=M
+row scope=M when=rep_done goto=IDLE do=push
