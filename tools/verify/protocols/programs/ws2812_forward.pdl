@@ -1,0 +1,41 @@
+# ws2812_forward.pdl : WS2812 receive and forward, 800 kbit/s, E0 at a 50 MHz clock, MSB first.
+# Every slot is >= 24 clocks, so the E0 6-clock
+# MINSLOT rule holds, and every default transition follows a slot of >= 24 clocks (time for the SRAM prefetch).
+# Signal 0 (s0) = DIN, signal 1 (s1) = DO. Needs the ce_core addition A3 (drive data from the newest RX bit).
+#
+# What it does: the first 24 bits (one pixel) are kept: pushed to the host as the low 24 bits of the RX word
+# (G, R, B, MSB first). Every later bit is passed on to DO with re-timed edges: DO rises 4 clocks after each DIN
+# rise and falls 0.4 us later (bit 0) or 0.8 us later (bit 1). One engine has one slot timeline, so DO carries
+# the bit decoded in the PREVIOUS cell (a pipeline one bit deep): the first forwarded DO cell goes with DIN cell 25,
+# and the last bit leaves in the "flush" cell that runs 1.38 us after the previous DO rise when no DIN rise came. DIN cells up to about
+# 1.33 us long are accepted (the datasheet's T0L and T1L limits keep the flush cell inside the limits only up to a 1.40 us pitch).
+# A low longer than 48.6 us ends the frame and clears the bit counter.
+ctrl   pre=0 msb=1
+thr    24
+mode   rxsrc=1                       # ce_core A3: "drive data" takes the newest RX bit instead of the TX shift register
+
+timing CELL  period=44 e1=20 e2=40 e3=29    # one bit cell: DO events at 0, 20 and 40 clocks; DIN sample at 29 (0.58 us)
+timing TWAIT period=24                      # 0.48 us: how long to wait for the next DIN rise before flushing
+timing TRES  period=38 ps=3                 # 38 slices of 64 clocks = 48.6 us: shorter than the 50 us reset gap
+
+char SMP3  e3=smp                    # sample DIN at event time E3
+char DOLOW e0=d0                     # drive DO low
+char DOFWD e0=d1 e1=data e2=d0       # DO: high at 0, low at E1 if the data bit is 0, low at E2 anyway
+
+cell RISE0 fn="a" a=r0               # rising edge of DIN
+
+slot IDLK timing=TRES  s1=DOLOW next=IDLK     # idle, first pixel: wait for a DIN rise, or 48.6 us of quiet
+slot CELK timing=CELL  s0=SMP3 next=IDLK      # one kept bit
+slot IDLP timing=TRES  next=IDLK              # wait for DIN rise number 25
+slot CELP timing=CELL  s0=SMP3 next=IDLF      # the 25th cell: decode only, DO stays quiet
+slot IDLF timing=TWAIT next=FLSH              # wait for the next DIN rise; if none, flush the last bit
+slot FWD  timing=CELL  s0=SMP3 s1=DOFWD next=IDLF   # decode this cell and forward the previous bit on DO
+slot FLSH timing=CELL  s1=DOFWD next=IDLK     # forward the last bit, then back to idle
+
+row scope=CELK when=bitcnt   goto=IDLP do=push    # 24 bits are in: push them, wait for the next cell
+row scope=IDLK when=c:RISE0  goto=CELK
+row scope=IDLP when=c:RISE0  goto=CELP
+row scope=IDLF when=c:RISE0  goto=FWD
+row scope=IDLK when=rep_done goto=IDLK  do=clear  # quiet for 48.6 us: frame over, clear the bit counter
+row scope=IDLP when=rep_done goto=IDLK  do=clear  # a one-pixel frame ends here
+row scope=FLSH when=rep_done goto=IDLK  do=clear

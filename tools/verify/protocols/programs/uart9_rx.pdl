@@ -1,0 +1,26 @@
+# uart9_rx.pdl : plain 9-bit UART receiver (every frame pushed, no address filter) for the concurrent and the bridge scenarios; it is the
+# receive part of uart9_multidrop.pdl. 115200 baud, 9 data bits, LSB first, 1 stop bit, at a 50 MHz clock on E0.
+# s0 = RX. A slice is 14 clocks (pre=13); one bit = 31 slices = 434 clocks (115207 baud, -0.006 %).
+# Every slot is >= 140 clocks, so the E0 6-clock MINSLOT rule holds without rep=forever.
+# RX word after a good frame: bit 31 = stop bit, bits 30:22 = the 9 data bits (d0 at bit 22, d8 = address mark at 30).
+ctrl   pre=13 msb=0
+
+timing HALF period=15      # 210 clocks: start edge to the middle of the start bit
+timing BIT  period=31      # one bit time
+timing TAIL period=10      # 140 clocks into the stop bit, then idle again (stop bit lasts 217 more clocks)
+
+char SMP e0=smp
+char CHK e0=cmp
+
+cell FALL0 fn="a"     a=f0
+cell FAIL  fn="a"     a=fail
+cell LOW0  fn="not a" a=s0
+
+slot IDLE  timing=HALF start=c:FALL0 next=CHECK
+slot CHECK timing=BIT  s0=CHK next=DATA
+slot DATA  timing=BIT  rep=8 s0=SMP next=STOP        # nine data bits, LSB first
+slot STOP  timing=TAIL s0=SMP next=IDLE              # the stop bit is shifted in as a tenth bit
+
+row scope=CHECK when=c:FAIL  goto=IDLE               # start bit not low in its middle: glitch
+row scope=STOP  when=c:LOW0  goto=IDLE do=raise      # stop bit low: framing error, flag0, drop the frame
+row scope=STOP  when=rep_done goto=IDLE do=push      # good frame: push the RX word

@@ -1,0 +1,24 @@
+# manchester_rx_1m.pdl : Manchester receive with edge classification by time (0.75 T window), 1 Mbit/s on E0
+# at a 50 MHz clock (T = 50 clocks). The IDLE slot lasts 6 clocks
+# (the E0 6-clock MINSLOT), so the first sample is taken 6 clocks after the first edge (still inside the first half bit).
+# Convention: IEEE 802.3 (1 = low then high; the data bit is the level after the mid-bit edge); line idles low; the
+# first bit of a frame is 1. s0 = the line. pre=1: a slice is 2 clocks.
+#   - an edge 36 clocks (0.72 T) or more after the last accepted edge is a mid-bit edge: sample, restart the slot;
+#     (window e1e2 first fires e1 + 1 slices after the restart: e1 = 17 -> 36 clocks, see README.md, "Row time windows")
+#   - an earlier edge (a bit-boundary edge, 25 clocks) does nothing;
+#   - no accepted edge for 76 clocks (1.52 T): end of frame, push the RX word.
+# msb=1: the word holds the last 32 bits of the frame, first bit highest.
+ctrl   pre=1 msb=1
+
+timing W6  period=3                # 6 clocks: E0 minimum slot
+timing M   period=38 e1=17
+
+char SMP e0=smp
+
+cell EDGE0 fn="a or b" a=r0 b=f0
+
+slot IDLE timing=W6 start=c:EDGE0 next=M
+slot M    timing=M s0=SMP next=IDLE
+
+row scope=M when=c:EDGE0 window=e1e2 goto=M        # mid-bit edge
+row scope=M when=rep_done goto=IDLE do=push        # no mid-bit edge for 1.5 T: end of frame

@@ -1,0 +1,33 @@
+# uart9_multidrop.pdl : 9-bit multidrop UART target on E0 at a 50 MHz clock: 115200 baud, 9 data bits, LSB first,
+# 1 stop bit; data bit 8 = 1 marks an address frame. Own address 0xA5. An address frame with the own address selects
+# the target (flag0 = 1), any other address frame deselects it (flag0 = 0); data frames are pushed to the host only
+# while selected. The receive part is uart9_rx.pdl; the address
+# filter is added on top. A slice is 14 clocks (pre=13); one bit = 31 slices = 434 clocks.
+# RX word after a frame: bit 31 = stop bit, bits 30:22 = the 9 data bits (d8 = address mark at bit 30).
+# The decision rows wait for event 1 of the STOP slot (window e1e2, 28 clocks after the stop sample), so the match
+# lines see the word after the stop bit has shifted in.
+ctrl   pre=13 msb=0
+match1 value=0xE9400000 mask=0xFFC00000    # stop 1, address mark 1, address 0xA5
+match2 value=0xC0000000 mask=0xC0000000    # stop 1, address mark 1 (any address)
+
+timing HALF period=15
+timing BIT  period=31
+timing TAIL period=10 e1=1
+
+char SMP e0=smp
+char CHK e0=cmp
+
+cell FALL0 fn="a"     a=f0
+cell FAIL  fn="a"     a=fail
+cell LOW0  fn="not a" a=s0
+
+slot IDLE  timing=HALF start=c:FALL0 next=CHECK
+slot CHECK timing=BIT  s0=CHK next=DATA
+slot DATA  timing=BIT  rep=8 s0=SMP next=STOP
+slot STOP  timing=TAIL s0=SMP next=IDLE
+
+row scope=CHECK when=c:FAIL  goto=IDLE                          # start bit not low in its middle: glitch
+row scope=STOP  when=c:LOW0  goto=IDLE                          # stop bit low: framing error, drop the frame
+row scope=STOP  when=match   window=e1e2 goto=IDLE do=raise     # own address: selected
+row scope=STOP  when=match2  window=e1e2 goto=IDLE do=lower     # another address: deselected
+row scope=STOP  when=flag0   window=e1e2 goto=IDLE do=push      # data frame while selected: push it

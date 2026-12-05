@@ -1,0 +1,23 @@
+# spi_controller_tx.pdl : the E2 half of the UART-to-SPI bridge scenario. E2 is an SPI controller (mode 0, MSB first, 32-bit words, SCK
+# 5 MHz at a 50 MHz clock) that sends every word that arrives in its TX FIFO. In the bridge the TX FIFO is fed by
+# E0's RX pushes through pipe_cfg, so UART frames received by E0 leave on SPI with no host action.
+# s0 = SCK, s1 = MOSI, s2 = CS_n (all outputs). pre=0: a slice is one clock (E2 MINSLOT is 1 clock).
+# ce_core shifts the TX register on every data / ndata action, so a bit is driven once, at the SCK fall (e0).
+ctrl   pre=0 msb=1
+
+timing BIT  period=10 e1=5            # 10 clocks per bit: SCK low for 5, high for 5
+timing T10  period=10 e1=5
+timing WAIT period=63 ps=3
+
+char LO   e0=d0
+char HI   e0=d1
+char CK   e0=d0 e1=d1                 # SCK: fall at the bit start, rise in the middle (the target samples there)
+char BD   e0=data                     # MOSI: the next bit at the SCK fall
+char CSE  e0=d0 e1=d1                 # CSH: SCK low at e0 (already low), CS_n high 5 clocks later
+
+slot IDLE timing=WAIT rep=forever s0=LO s1=LO s2=HI next=IDLE
+slot CSL  timing=T10  s0=LO s2=LO next=BITS               # CS_n low, 10 clocks of setup
+slot BITS timing=BIT  rep=31 s0=CK s1=BD next=CSH          # 32 bits
+slot CSH  timing=T10  s0=LO s2=CSE next=IDLE
+
+row scope=IDLE when=fifo       goto=CSL do=pull           # a word is waiting: load it, start a transfer
