@@ -1,6 +1,6 @@
 # tools/verify: verification suites of GPIHost
 
-Each suite reads the design from `rtl/` only, writes its outputs to `out/` beside its entry script, prints one line per
+Each suite reads the design from `src/` only, writes its outputs to `out/` beside its entry script, prints one line per
 check and a final count, and exits non-zero on any failure. Tools are found on `PATH`; a suite that needs the PDK reads
 `PDK_ROOT` and `PDK` (default `ihp-sg13cmos5l`). Each directory has a `README.md` with its tools, run time and limits.
 

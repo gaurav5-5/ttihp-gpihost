@@ -29,7 +29,7 @@ Where the tests are (each suite has one entry script that runs everything in it;
 - Protocol scenarios, replayed on the model and on the RTL: `$ROOT/tools/verify/protocols/run_all.sh`.
 - Toolchain tests (pytest): `$ROOT/tools/gpihost/tests`.
 
-The suites need `PDK_ROOT` and `PDK` in the environment and the venv's `bin` on `PATH`. The design sources are in `$ROOT/rtl/`.
+The suites need `PDK_ROOT` and `PDK` in the environment and the venv's `bin` on `PATH`. The design sources are in `$ROOT/src/`.
 
 ## 1. One testbench
 

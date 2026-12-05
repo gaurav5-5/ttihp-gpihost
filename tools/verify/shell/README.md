@@ -17,7 +17,7 @@ PDK_ROOT=<pdk root> PDK=ihp-sg13cmos5l bash tools/verify/shell/run_all.sh       
 PDK_ROOT=<pdk root> PDK=ihp-sg13cmos5l bash tools/verify/shell/run_all.sh quick    # no margin sweep, no mutants
 ```
 
-The script finds the repository root from its own location and reads the design from `rtl/`. It writes everything to `out/` beside itself, prints one line per check, then a table and the count line `run_all.sh: N passed, M failed`. It exits non-zero on any failure. `bash tools/verify/shell/run_mutants.sh [ID-REGEX]` runs the mutation check alone.
+The script finds the repository root from its own location and reads the design from `src/`. It writes everything to `out/` beside itself, prints one line per check, then a table and the count line `run_all.sh: N passed, M failed`. It exits non-zero on any failure. `bash tools/verify/shell/run_mutants.sh [ID-REGEX]` runs the mutation check alone.
 
 ## Contents
 
@@ -28,7 +28,7 @@ The script finds the repository root from its own location and reads the design 
 | 3. Formal | `pinmat_od.sby`: k-induction proof that an open-drain pad never drives high and that 1- and 2-clock spikes never pass the filter (FAST_PAD 1 and 0), plus non-vacuity covers. |
 | 4. Lint | `verilator --lint-only -Wall` per module and parameter value. A warning counts as a failure. |
 | 5. Pre-synthesis check | The yosys sequence the hardening flow runs first (`read_verilog -DSYNTHESIS`, `hierarchy -check`, `proc`, `check`), once per shell top. Any reported problem counts as a failure. |
-| 6. Mutants | `run_mutants.sh`: 92 one-line faults. Each is applied to a copy of an `rtl/` file and run against that module's testbenches. Every mutant must be killed. |
+| 6. Mutants | `run_mutants.sh`: 92 one-line faults. Each is applied to a copy of an `src/` file and run against that module's testbenches. Every mutant must be killed. |
 
 Helper files:
 

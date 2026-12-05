@@ -23,7 +23,7 @@ Timing to remember: the output appears 6.4 to 6.7 ns after the clock edge at the
 
 ## 2. SRAM macros: RTL and simulation
 
-Working example: `rtl/project.v` (instance `sram0`) and `rtl/sram_bb.v`.
+Working example: `src/project.v` (instance `sram0`) and `src/sram_bb.v`.
 
 - **Instantiate the macro by name** and connect every pin. Unused test pins are tied off: `A_BIST_CLK`, `A_BIST_EN`, `A_BIST_MEN`, `A_BIST_WEN`, `A_BIST_REN` to 0, `A_BIST_ADDR`, `A_BIST_DIN`, `A_BIST_BM` to 0. `A_BM` is the per-bit write mask (`32'hFFFFFFFF` writes all bits). The probe ties `A_DLY` to 1.
 - **Black box for synthesis and lint.** Yosys must not try to build the memory. Add a file like `sram_bb.v` that declares the macro with `(* blackbox *)` and only its ports, wrapped in `` `ifndef SIM `` so simulation does not see it. List it in `info.yaml` `source_files`.
@@ -43,7 +43,7 @@ Working example: `rtl/project.v` (instance `sram0`) and `rtl/sram_bb.v`.
 
 The flow has to be told where each macro sits and how its supply pins reach the power grid. The second part is the hard one: the macro's supply pins are narrow vertical columns, and a power stripe that misses them leaves the macro unpowered (the flow then stops, or worse, reports an island). Copy the working recipe; do not derive it again unless the macro family changes.
 
-Start from `rtl/config.json` and `rtl/pdn_cfg.tcl`. The keys:
+Start from `src/config.json` and `src/pdn_cfg.tcl`. The keys:
 
 | Key | What to set |
 |---|---|
@@ -86,7 +86,7 @@ In the timing reports, read the paths that start at `sramN/A_DOUT[*]` and those 
 
 ## 4. Latch arrays
 
-A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² per cell), so small configuration tables are built from latches. The default flow fights them in three places. Working example: `rtl/ce_lword.v` with `rtl/pnr.sdc`.
+A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² per cell), so small configuration tables are built from latches. The default flow fights them in three places. Working example: `src/ce_lword.v` with `src/pnr.sdc`.
 
 **RTL pattern** (one word of the table):
 

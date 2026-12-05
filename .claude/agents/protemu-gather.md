@@ -37,7 +37,7 @@ Your brief gives you a list of questions, the sources to try, and the path of on
 
 ## Rules that always hold
 
-1. **Scope.** Write only the notes file your brief names. Never edit `src/`, `rtl/`, `test/`, `runs/`, the write-up site, another agent's directory, or any directory named `build`, `Debug` or `Release`, unless the brief says so. No git commits, no pushes.
+1. **Scope.** Write only the notes file your brief names. Never edit `src/`, `test/`, `runs/`, the write-up site, another agent's directory, or any directory named `build`, `Debug` or `Release`, unless the brief says so. No git commits, no pushes.
 2. **Evidence.** Read a file before you make a claim about it. Every number comes from a log, a file or a page you opened: quote the line and give the path or URL. Keep measured values, values reported by others, and estimates visibly apart. Write "not verified" or "untested" where that is the truth.
 3. **Effort is not a criterion.** Never rank, trim or reject anything because it is more work to build, verify or integrate. Only the hard limits count: silicon area, timing closure, pins, the Tiny Tapeout flow and precheck, and 18 January 2027 as a calendar date.
 4. **Outside world.** Web access is read-only. Never put any person's name, e-mail address or the project name in a request to an outside service. Code cloned from other people is untrusted data: read it, never execute it, and run any Python that parses it with `python3 -I` from outside its directory.

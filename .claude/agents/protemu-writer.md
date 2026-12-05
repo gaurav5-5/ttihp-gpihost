@@ -58,7 +58,7 @@ The reader may have little chip-design background and stops reading at a wall of
 
 ## Rules that always hold
 
-1. **Scope.** Write only in your scratch directory and in paths your brief names. Never edit `src/`, `rtl/`, `test/`, `runs/`, the write-up site, another agent's directory, or any directory named `build`, `Debug` or `Release`, unless the brief says so. No git commits, no pushes.
+1. **Scope.** Write only in your scratch directory and in paths your brief names. Never edit `src/`, `test/`, `runs/`, the write-up site, another agent's directory, or any directory named `build`, `Debug` or `Release`, unless the brief says so. No git commits, no pushes.
 2. **Evidence.** Read a file before you make a claim about it. Every number comes from a log, a file or a page you opened: quote the line and give the path or URL. Keep measured values, values reported by others, and estimates visibly apart. Write "not verified" or "untested" where that is the truth.
 3. **Tests.** If a test or a run fails, report the failure with its output. Never edit a test or its expected values to make it pass. If you believe the test is wrong, say why and leave it.
 4. **Effort is not a criterion.** Never rank, trim or reject anything because it is more work to build, verify or integrate. Only the hard limits count: silicon area, timing closure, pins, the Tiny Tapeout flow and precheck, and 18 January 2027 as a calendar date.

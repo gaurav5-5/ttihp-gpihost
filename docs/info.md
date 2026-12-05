@@ -4,16 +4,9 @@ Datasheet page for tt_um_gaurav5_5_gpihost (GPIHost). Rendered by the Tiny Tapeo
 
 ## How it works
 
-<!-- placeholder-note -->
-**Status of this repository: the hardened design is a placeholder.** The
-layout built from this repository (`src/project.v`, the `gds` job) is the Tiny
-Tapeout example design (`uo_out = ui_in + uio_in`), not GPIHost. The GPIHost
-RTL is in `rtl/`, and the `test` job simulates it. The reason: the full chip
-does not route yet at this size. Layout runs of both sizing points ran into
-routing overflow; the smaller one was at 68 % cell utilisation after hold
-repair, while the only layout that has routed on this project was at 50 %. The rest of this page, including the
-pinout, describes GPIHost, not the placeholder.
-<!-- /placeholder-note -->
+**Status: no layout of this design exists yet.** The chip in `src/` does not
+route at this size: global routing ends with overflow. This page describes
+GPIHost as its RTL behaves in simulation.
 
 GPIHost is a protocol emulator. A host (a microcontroller or FPGA) sends
 programs to the chip over a 4-pin link. The chip then drives and samples 20
@@ -328,11 +321,8 @@ for the order.
 
 ### What has been verified
 
-<!-- placeholder-note -->
-While the hardened design is the placeholder (see the top of this page), the
-gate-level test of the `gl_test` job checks the placeholder, not GPIHost. In
-that state no layout, gate-level or timing result exists for GPIHost.
-<!-- /placeholder-note -->
+No finished layout, gate-level or timing result exists for GPIHost yet (see
+the status at the top of this page).
 
 | Item | Status |
 |---|---|

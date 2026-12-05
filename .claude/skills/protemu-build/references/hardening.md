@@ -27,7 +27,7 @@ A working copy is a small project root of its own. The harness checks for `info.
 
 `src/user_config.json` and `src/config_merged.json` are written by the harness on every launch (`tt_tool.py --create-user-config`). Do not edit them; edit `src/config.json`.
 
-A complete set of flow files to copy from is in `$ROOT/rtl/`: `config.json` (one SRAM macro, latch settings), `pdn_cfg.tcl`, `pnr.sdc` and `base.sdc`.
+A complete set of flow files to copy from is in `$ROOT/src/`: `config.json` (one SRAM macro, latch settings), `pdn_cfg.tcl`, `pnr.sdc` and `base.sdc`.
 
 In a prototype working copy set `"RUN_MAGIC_DRC": 0` in `src/config.json` (section 5).
 

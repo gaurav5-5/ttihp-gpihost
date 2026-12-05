@@ -3,7 +3,7 @@
 
 Per scenario: assemble the programs (tools/gpihost gpasm, pack_bitstream frames), build the stimulus, run the Python
 chip model (gpmodel.GPIHostOracle), run the same frames and stimulus on the RTL (tb/tb_core_harness.v + tb/core_harness.v around the
-chip blocks of rtl/, Icarus), apply the protocol checks (scenlib/golden.py) to both runs, compare model and RTL clock by clock,
+chip blocks of src/, Icarus), apply the protocol checks (scenlib/golden.py) to both runs, compare model and RTL clock by clock,
 and write out/vectors/<name>/ with the RTL run as the expected values (the RTL is the reference).
 Prints one line per scenario "<name> PASS|FAIL ..." and exits non-zero if any check failed.
 """

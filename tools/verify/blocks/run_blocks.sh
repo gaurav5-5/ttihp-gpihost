@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_blocks.sh: verification suite of the engine and LUT-fabric blocks in rtl/ (see README.md).
+# run_blocks.sh: verification suite of the engine and LUT-fabric blocks in src/ (see README.md).
 # Usage: tools/verify/blocks/run_blocks.sh            (no arguments; the repository root is found from this file's location)
 # Needs on PATH: iverilog, vvp, verilator, python3, and yowasp-yosys or yosys. Needs PDK_ROOT and PDK (the SRAM macro model).
 # Prints one line per check and a final count; exit status 0 only if every check passed. All output goes to out/ here.
@@ -7,7 +7,7 @@ set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-RTL="$ROOT/rtl"
+RTL="$ROOT/src"
 TB="$HERE/tb"
 REFD="$HERE/ref"
 GEN="$HERE/gen/gen_bx_block.py"
@@ -71,7 +71,7 @@ report() {   # report <PASS|FAIL> <check name> <detail>
     fi
 }
 
-# ---- 1. LUT-fabric generator: rtl/bx_block.v and the published routing tables are what the generator writes now
+# ---- 1. LUT-fabric generator: src/bx_block.v and the published routing tables are what the generator writes now
 gen_block() {   # gen_block <name> <generator arguments...>
     name=$1
     shift
@@ -82,9 +82,9 @@ gen_block() {   # gen_block <name> <generator arguments...>
 }
 if gen_block N16_K16 --cells 16 --levels 4 --lanes 16 --sw 4 --store 1 --lclr 1; then
     if cmp -s "$OUT/gen/N16_K16/bx_block.v" "$K16"; then
-        report PASS "generate N16 K16: equals rtl/bx_block.v" "identical"
+        report PASS "generate N16 K16: equals src/bx_block.v" "identical"
     else
-        report FAIL "generate N16 K16: equals rtl/bx_block.v" "generator output differs from rtl/bx_block.v"
+        report FAIL "generate N16 K16: equals src/bx_block.v" "generator output differs from src/bx_block.v"
     fi
     if [ -f "$ARCHD/N16_K16.json" ]; then
         if cmp -s "$OUT/gen/N16_K16/arch.json" "$ARCHD/N16_K16.json"; then
