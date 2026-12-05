@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# sim.sh: compile and run one self-checking Verilog testbench with Icarus Verilog.
+# run_verilog_testbench.sh: compile and run one self-checking Verilog testbench with Icarus Verilog.
 #
-# Usage: sim.sh [-g STD] [-D NAME[=VALUE]]... [-I DIR]... [-w FILE.vcd] [-l LOGFILE] <testbench.v> <source.v>...
+# Usage: run_verilog_testbench.sh [-g STD] [-D NAME[=VALUE]]... [-I DIR]... [-w FILE.vcd] [-l LOGFILE] <testbench.v> <source.v>...
 #   -g STD   language standard passed to iverilog (default 2001; use 2012 for SystemVerilog)
 #   -D, -I   passed to iverilog unchanged
 #   -w FILE  also write a VCD waveform of every signal to FILE (no change to the testbench needed)
@@ -14,8 +14,8 @@
 #              1 on a failed or missing result line; 2 on a compile error or bad usage.
 set -u
 
-IVERILOG=${IVERILOG:-/usr/local/bin/iverilog}
-VVP=${VVP:-/usr/local/bin/vvp}
+IVERILOG=${IVERILOG:-iverilog}
+VVP=${VVP:-vvp}
 std=2001
 args=()
 wave=""
@@ -42,7 +42,7 @@ fi
 sources=()
 for f in "$@"; do
     if [ ! -r "$f" ]; then
-        echo "sim.sh: cannot read $f" >&2
+        echo "run_verilog_testbench.sh: cannot read $f" >&2
         exit 2
     fi
     sources+=("$(realpath "$f")")
@@ -71,7 +71,7 @@ cd "$(dirname "${sources[0]}")" || exit 2
 
 if ! "$IVERILOG" "-g$std" -Wall "${args[@]}" -o "$work/sim.vvp" "${sources[@]}" "${extra[@]}" > "$work/compile.log" 2>&1; then
     cat "$work/compile.log"
-    echo "sim.sh: COMPILE ERROR"
+    echo "run_verilog_testbench.sh: COMPILE ERROR"
     exit 2
 fi
 # warnings are shown, they do not fail the run (the helper dump module's own notice is left out)
@@ -84,16 +84,16 @@ if [ -n "$logfile" ]; then
     cp "$work/run.log" "$logfile"
 fi
 if [ -n "$wave" ]; then
-    echo "sim.sh: waveform written to $wave"
+    echo "run_verilog_testbench.sh: waveform written to $wave"
 fi
 
 if grep -q "RESULT: FAIL" "$work/run.log"; then
-    echo "sim.sh: FAIL (testbench reported a failure)"
+    echo "run_verilog_testbench.sh: FAIL (testbench reported a failure)"
     exit 1
 fi
 if ! grep -q "RESULT: PASS" "$work/run.log"; then
-    echo "sim.sh: FAIL (no \"RESULT: PASS\" line; vvp exit status $vvp_rc)"
+    echo "run_verilog_testbench.sh: FAIL (no \"RESULT: PASS\" line; vvp exit status $vvp_rc)"
     exit 1
 fi
-echo "sim.sh: PASS"
+echo "run_verilog_testbench.sh: PASS"
 exit 0
