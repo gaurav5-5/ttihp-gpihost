@@ -1,5 +1,5 @@
 `default_nettype none
-// core_harness.v (test support, not part of the chip): the GPIHost chip core wired from the real blocks of rtl/, so that
+// core_harness.v (test support, not part of the chip): the GPIHost chip core wired from the real blocks of src/, so that
 // the protocol programs of this suite can be replayed on RTL with a byte-level host port instead of the serial link.
 //   Host side: the byte / register port of the real gp_cfg_bridge (what gp_host_link drives), so every host-visible rule
 //   (write gating, latch write-data stages, soft-reset sequence, busy, status word 0xE50, RX head reads, pops, pipe_cfg)
@@ -7,7 +7,7 @@
 //   Blocks: E0, E1 = ce_core (all additions on) + ce_slotsram (LK = 1) sharing one 256x32 macro through ce_sramarb (NE = 2);
 //   E2 = ce_eng_lat (32 latch slots); bx_block (generated, K = 16 or K = 8 chosen by the file list); gp_pinmat
 //   (FAST_PAD = 1); gp_stream_fifos (FD = 4).
-//   Glue written here, the same as in the chip top rtl/project.v except where noted:
+//   Glue written here, the same as in the chip top src/project.v except where noted:
 //     bx_block eng bus per engine e: {rx_push_q, tx_pull_q, match2_q, rx_avail, tx_empty, flag0, pout[3:0]} (bit 9..0),
 //       the three pulses registered once; rx_avail = RX FIFO e not empty; tx_empty = TX FIFO e empty.
 //     peer_in[e]: peer_sel[2e+1:2e] = 0 flag0[(e+2)%3], 1 flag0[(e+1)%3], 2 bo[e], 3 bo[3].

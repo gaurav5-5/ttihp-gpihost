@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run_top_checks.sh: checks of the GPIHost chip top in rtl/ (module tt_um_gaurav5_5_gpihost) that the cocotb test in
+# run_top_checks.sh: checks of the GPIHost chip top in src/ (module tt_um_gaurav5_5_gpihost) that the cocotb test in
 # test/ does not make:
 #   1. Verilator lint (-Wall) of the whole top, as built and with the 2-word FIFO option (FD=2): no warning
 #   2. test/smoke.trace is exactly what the toolchain in tools/gpihost writes for the smoke program (make_smoke_trace.py)
@@ -13,7 +13,7 @@ set -u
 # ---- part 1: paths and tools
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-RTL="$ROOT/rtl"
+RTL="$ROOT/src"
 OUT="$HERE/out"
 TOP=tt_um_gaurav5_5_gpihost
 for t in verilator python3; do
@@ -32,11 +32,11 @@ if [ -z "$YOSYS" ]; then
     echo "missing yowasp-yosys or yosys: put one on PATH"
     exit 2
 fi
-if [ ! -f "$RTL/source_files.txt" ]; then
-    echo "missing $RTL/source_files.txt: the chip RTL is not in rtl/"
+mapfile -t SRCS < <(sed -n '/^ *source_files:/,/^[^ ]/s/^ *- *"\([^"]*\)".*/\1/p' "$ROOT/info.yaml" | sed "s#^#$RTL/#")
+if [ "${#SRCS[@]}" -eq 0 ]; then
+    echo "no source_files in $ROOT/info.yaml"
     exit 2
 fi
-mapfile -t SRCS < <(sed "s#^#$RTL/#" "$RTL/source_files.txt")
 rm -rf "$OUT"
 mkdir -p "$OUT"
 pass=0

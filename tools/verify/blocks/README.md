@@ -1,12 +1,12 @@
 # Block verification suite: time-slice engines and LUT fabric
 
-`run_blocks.sh` checks the engine and fabric blocks in `rtl/` on their own, below the chip top. It reads the design only from `rtl/`. Test benches, the reference models and the fabric generator are in this directory. Everything the suite writes goes to `out/` here.
+`run_blocks.sh` checks the engine and fabric blocks in `src/` on their own, below the chip top. It reads the design only from `src/`. Test benches, the reference models and the fabric generator are in this directory. Everything the suite writes goes to `out/` here.
 
 ## What it proves
 
 | Check | What it shows |
 |---|---|
-| `generate N16 K16` | The fabric generator (`gen/gen_bx_block.py`, `gen/bxarch.py`) writes `rtl/bx_block.v` (byte for byte; only the comment line that names the generator may differ), and the routing tables `tools/gpihost/arch/N16_K16.json` and `N16_K8.json` that the LUT mapper uses. The N16 K8 and N24 variants are generated into `out/gen/` and tested below. |
+| `generate N16 K16` | The fabric generator (`gen/gen_bx_block.py`, `gen/bxarch.py`) writes `src/bx_block.v` (byte for byte; only the comment line that names the generator may differ), and the routing tables `tools/gpihost/arch/N16_K16.json` and `N16_K8.json` that the LUT mapper uses. The N16 K8 and N24 variants are generated into `out/gen/` and tested below. |
 | `check_wdr_net` | Structural check with yosys: every latch word in `ce_core` (E2 and E0/E1 settings), `ce_slotlat` and `bx_block` takes its data from the shell's staged write data `wdr_in`, never from the live bus. |
 | `tb_slotlat_shell` (6 variants) | Fast engine E2 (`ce_core` + `ce_slotlat`) in lock step with a reference engine (`ref/ce_core_ref.v` + `ref/ce_slotmem.v`), with the shell's write timing. Includes stop, soft reset, and T10: two reaction rows firing in the same clock, where only the lower row may win. |
 | `tb_e2_rand` (2 seeds) | E2 against the reference with random programs over all 32 slots and all 16 reaction rows, back-to-back writes, and a soft reset while running. It fails if a slot or a row was never used. |

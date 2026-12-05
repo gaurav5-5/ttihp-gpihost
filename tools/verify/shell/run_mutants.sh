@@ -3,7 +3,7 @@
 # gp_fifo, gp_pinmat).
 #   bash tools/verify/shell/run_mutants.sh [ID-REGEX]
 #   ID-REGEX (optional, extended regex matched against the whole id, e.g. 'B[0-9]|SQ.*') runs only those mutants.
-# Each mutant is one text replacement applied to a COPY of one file of rtl/ (in out/mut/, deleted at the end); the
+# Each mutant is one text replacement applied to a COPY of one file of src/ (in out/mut/, deleted at the end); the
 # module's testbenches then run against the copy. A mutant is killed when any of them fails (run_verilog_testbench.sh exit status != 0, or
 # for the base host-link testbench a last RESULT line other than "RESULT: 0 errors"). A replacement whose text does not
 # occur exactly once is reported as NOT-APPLIED and counts as a failure of this script. Last line: "mutants: K killed of T".
@@ -11,7 +11,7 @@
 # Called by run_all.sh, which checks the tools; needs iverilog, vvp, python3 and yowasp-sby or sby on PATH.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-D=$ROOT/rtl
+D=$ROOT/src
 TB=$HERE
 SIM=$ROOT/tools/run_verilog_testbench.sh
 M=$HERE/out/mut
@@ -91,7 +91,7 @@ run_set() {
                      # fails or a cover is no longer reached (a vacuous proof)
             mkdir -p "$M/fv"
             cp "$TB/pinmat_od.sby" "$TB/pinmat_od_fv.v" "$M/fv/"
-            sed -i "s#^\.\./\.\./\.\./rtl/#$S/#" "$M/fv/pinmat_od.sby"
+            sed -i "s#^\.\./\.\./\.\./src/#$S/#" "$M/fv/pinmat_od.sby"
             (cd "$M/fv" && timeout 1200 $SBYCMD -f pinmat_od.sby prove_fast cover_fast > /dev/null 2>&1)
             local fp fc
             fp=$(cat "$M/fv/pinmat_od_prove_fast/status" 2>/dev/null)

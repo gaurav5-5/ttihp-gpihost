@@ -1,5 +1,5 @@
 # pinmat_od.sby - formal proof for gp_pinmat: open-drain never drives high, and 1-/2-clock spikes never pass the filter.
-# Run by run_all.sh in this directory (sby or yowasp-sby; design files from rtl/ of the repository). Solver z3: boolector 1.5.118 and bitwuzla 0.11.0 break the pipe under yowasp-yosys-smtbmc.
+# Run by run_all.sh in this directory (sby or yowasp-sby; design files from src/ of the repository). Solver z3: boolector 1.5.118 and bitwuzla 0.11.0 break the pipe under yowasp-yosys-smtbmc.
 #   prove_fast / prove_slow : k-induction (unbounded proof) with FAST_PAD = 1 / 0; depth is in solver steps,
 #                             2 steps per clock cycle (multiclock on).
 #   cover_fast              : non-vacuity covers (the filter passes a 3-clock pulse; push-pull drives 1 and 0; with cfg_od
@@ -29,9 +29,9 @@ prove_slow: chparam -set FAST_PAD 0 pinmat_od_fv
 prep -top pinmat_od_fv
 
 [files]
-../../../rtl/ce_lgate.v
-../../../rtl/ce_lword.v
-../../../rtl/ce_wcfg.v
-../../../rtl/ce_wreg.v
-../../../rtl/gp_pinmat.v
+../../../src/ce_lgate.v
+../../../src/ce_lword.v
+../../../src/ce_wcfg.v
+../../../src/ce_wreg.v
+../../../src/gp_pinmat.v
 pinmat_od_fv.v

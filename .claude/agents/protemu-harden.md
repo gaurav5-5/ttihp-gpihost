@@ -39,7 +39,7 @@ Where things are:
 
 - `"RUN_MAGIC_DRC": 0` for prototype and probe runs. Magic DRC is not part of the Tiny Tapeout precheck for this process; the KLayout SG13CMOS5L deck is. Never stop a flow that is already running to apply this.
 - A layout that has not passed the precheck is not "passing". Say which checks ran.
-- SRAM macros: `RM_IHPSG13_*` from the PDK, `A_DLY` tied to 1, power through the Tcl `PDN_CFG` method of `rtl/pdn_cfg.tcl` (stripe pitch a multiple of 11.24 um, width 2.1, spacing 3.52, two `PDN_MACRO_CONNECTIONS` lines per instance).
+- SRAM macros: `RM_IHPSG13_*` from the PDK, `A_DLY` tied to 1, power through the Tcl `PDN_CFG` method of `src/pdn_cfg.tcl` (stripe pitch a multiple of 11.24 um, width 2.1, spacing 3.52, two `PDN_MACRO_CONNECTIONS` lines per instance).
 - Latches need an inline lint waiver and a timing exception; read the latch-table notes named in your brief before you try.
 
 **What to measure from a run**
@@ -54,7 +54,7 @@ Keep the scripts that extract these numbers in `tools/` and list them in `tools/
 
 ## Rules that always hold
 
-1. **Scope.** Write only in your scratch directory and in paths your brief names. Never edit `src/`, `rtl/`, `test/`, `runs/`, the write-up site, another agent's directory, or any directory named `build`, `Debug` or `Release`, unless the brief says so. No git commits, no pushes.
+1. **Scope.** Write only in your scratch directory and in paths your brief names. Never edit `src/`, `test/`, `runs/`, the write-up site, another agent's directory, or any directory named `build`, `Debug` or `Release`, unless the brief says so. No git commits, no pushes.
 2. **Evidence.** Read a file before you make a claim about it. Every number comes from a log, a file or a page you opened: quote the line and give the path or URL. Keep measured values, values reported by others, and estimates visibly apart. Write "not verified" or "untested" where that is the truth.
 3. **Tests.** If a test or a run fails, report the failure with its output. Never edit a test or its expected values to make it pass. If you believe the test is wrong, say why and leave it.
 4. **Effort is not a criterion.** Never rank, trim or reject anything because it is more work to build, verify or integrate. Only the hard limits count: silicon area, timing closure, pins, the Tiny Tapeout flow and precheck, and 18 January 2027 as a calendar date.

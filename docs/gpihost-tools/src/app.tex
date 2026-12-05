@@ -138,10 +138,10 @@ pinfile    = { [ ( "in" port net ) | ( "out" port ( "bo0".."bo7" | "any" ) ) ]
 
 \chapter{References}\label{app:refs}
 \begin{enumerate}[label={[\arabic*]}]
-\item Engine core RTL and its header: \file{rtl/\allowbreak{}ce\_core.v}; slot storage \file{rtl/\allowbreak{}ce\_slotsram.v},
-  \file{rtl/\allowbreak{}ce\_slotlat.v}; fabric \file{rtl/\allowbreak{}bx\_block.v} and its descriptions
+\item Engine core RTL and its header: \file{src/\allowbreak{}ce\_core.v}; slot storage \file{src/\allowbreak{}ce\_slotsram.v},
+  \file{src/\allowbreak{}ce\_slotlat.v}; fabric \file{src/\allowbreak{}bx\_block.v} and its descriptions
   \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}N16\_K16.json}, \file{N16\_K8.json}.
-\item Chip shell RTL: \file{rtl/\allowbreak{}gp\_host\_link.v} (frames, answers) and \file{rtl/\allowbreak{}gp\_cfg\_bridge.v} (register
+\item Chip shell RTL: \file{src/\allowbreak{}gp\_host\_link.v} (frames, answers) and \file{src/\allowbreak{}gp\_cfg\_bridge.v} (register
   map, status word, \code{peer\_sel} encoding).
 \item A. Waterman, K. Asanovi\'c (eds.), \emph{The RISC-V Instruction Set Manual, Volume I: User-Level ISA},
   Document Version 2.2, RISC-V Foundation, May 2017. Used as the model for the structure and conventions of this

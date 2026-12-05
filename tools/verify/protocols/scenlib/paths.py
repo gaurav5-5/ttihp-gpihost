@@ -10,7 +10,7 @@ import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))     # tools/verify/protocols
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))          # repository root
-RTL = os.path.join(ROOT, "rtl")
+RTL = os.path.join(ROOT, "src")
 TOOLS = os.path.join(ROOT, "tools")
 MODELS = os.path.join(HERE, "models")
 TB = os.path.join(HERE, "tb")

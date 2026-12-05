@@ -1,6 +1,6 @@
 # tools/verify/top: checks of the chip top
 
-What it proves, for the GPIHost top in `rtl/` (module `tt_um_gaurav5_5_gpihost`):
+What it proves, for the GPIHost top in `src/` (module `tt_um_gaurav5_5_gpihost`):
 
 1. Verilator lint (`-Wall`) of the whole top has no warning, as built and with the 2-word FIFO option (`-GFD=2`).
 2. `test/smoke.trace`, the frame list the cocotb test sends, is exactly what the toolchain in `tools/gpihost` writes

@@ -6,13 +6,13 @@
 # with exact load-clock counts, the sampling-margin sweep), the Icarus testbenches at every parameter value, the
 # pin-matrix formal proof (sby), verilator --lint-only -Wall per module, the yosys pre-synthesis check that the hardening
 # flow runs (read_verilog, hierarchy, proc, check), and the mutation check (run_mutants.sh).
-# "quick" skips the margin sweep and the mutants. Design sources are read from rtl/ of the repository.
+# "quick" skips the margin sweep and the mutants. Design sources are read from src/ of the repository.
 # Needs on PATH: iverilog, vvp, verilator, python3 with pytest, yosys or yowasp-yosys, sby or yowasp-sby (with the
 # matching smtbmc and witness tools and z3). Needs PDK_ROOT and PDK (ihp-sg13cmos5l) for the standard-cell models.
 # Outputs: out/ beside this script. Exit status 0 only if every item passed.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
-D=$ROOT/rtl
+D=$ROOT/src
 TB=$HERE
 OUT=$HERE/out
 LOG=$OUT/logs

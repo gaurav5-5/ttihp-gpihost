@@ -4,7 +4,7 @@ This suite runs real protocol programs on the GPIHost engines and proves three t
 
 1. The Python chip model (`tools/gpihost/gpmodel.py`) produces pin waveforms and host FIFO words that an independent
    protocol checker accepts.
-2. The RTL of the chip blocks in `rtl/` does the same, from the same configuration frames and the same stimulus.
+2. The RTL of the chip blocks in `src/` does the same, from the same configuration frames and the same stimulus.
 3. The model and the RTL agree clock by clock on every pad output and on every RX FIFO word.
 
 It also proves that the checks can fail (a self-test feeds them empty and corrupted runs), and that three pieces of
@@ -64,10 +64,10 @@ low-speed receive, USB bus turnaround, 10BASE-T link pulses, LIN auto-baud.
 - `scenlib/`: the scenario definitions (`scenarios.py`), the stimulus and host frames (`scenario.py`), the model and
   RTL runs (`run.py`), the protocol checks (`golden.py`) and the vector writer (`vectors.py`).
 - `models/`: the protocol reference checkers (UART, SPI, Manchester, WS2812, 1-Wire). They know nothing of the chip.
-- `tb/`: test-bench files only. `core_harness.v` wires the chip blocks of `rtl/` as the chip top does, but with a
+- `tb/`: test-bench files only. `core_harness.v` wires the chip blocks of `src/` as the chip top does, but with a
   byte-level host port in place of the serial host link; `tb_core_harness.v` plays the frames and the stimulus and
   records the pads and the FIFO words; `sg13cmos5l_dlygate4sd3_1.v` is a zero-delay model of the one library delay
-  cell that `rtl/gp_wdr_stage.v` instantiates.
+  cell that `src/gp_wdr_stage.v` instantiates.
 - `out/` (made by the run, not kept in the repository): `out/vectors/<scenario>/` holds the frames, the per-clock
   pins (expected values from the RTL run), the FIFO words, the clock period, `meta.json` and a `README.txt` for a
   pin-level replay on the chip top; `out/sim/` holds the compiled RTL image and the simulation work files.
@@ -89,7 +89,7 @@ With SCK at 120 ns (the SCK fall comes 3 clocks after the lookup at the SCK rise
 208: MISO is 1 in the model (reply bit 7) and 0 in the RTL. The probe prints the differing clocks; it is not a
 pass/fail check and is not part of `run_all.sh`. The RTL is the reference. Until the model is changed, leave at least 4 clocks between a lookup and the next data action
 on E0 or E1 (a margin read from this run, not a measured bound). The 2-clock figure comes from reading
-`rtl/ce_slotsram.v` and `rtl/ce_core.v`, not from a probe of internal nets. At SCK 80 ns the two agree; that case is
+`src/ce_slotsram.v` and `src/ce_core.v`, not from a probe of internal nets. At SCK 80 ns the two agree; that case is
 not explained.
 
 **Row time windows** (model and RTL agree; a rule for program writers). With `pre=0` (one clock per slice) a row
@@ -99,10 +99,10 @@ with `window=e1e2` first fires on an edge `e1 + 2` clocks after the edge that re
 
 ## Known limits
 
-- The RTL run uses `tb/core_harness.v`, not the chip top `rtl/project.v`: the serial host link is not in the loop,
+- The RTL run uses `tb/core_harness.v`, not the chip top `src/project.v`: the serial host link is not in the loop,
   and the top also clears the registered eng-bus pulse bits on a soft reset, which the harness does not. A pin-level
   replay of the vectors on the chip top is not part of this suite.
-- `rtl/` holds the K=16 bx_block only, so the RTL runs use K=16. The K=8 fabric is covered only by the LUT glue
+- `src/` holds the K=16 bx_block only, so the RTL runs use K=16. The K=8 fabric is covered only by the LUT glue
   mapping, not by an RTL replay.
 - The model applies soft resets at once and reads busy as 0; the RTL sequences them. The harness waits for busy 0,
   so this cannot show in the pin comparison.

@@ -6,7 +6,7 @@
 //               + ce_sramarb + the PDK macro model.
 //   lk_eng_new  the same engine with the chip's ce_core (c_run_in, soft_rst, wdr_in) and, around it, what the chip shell
 //               does for an engine: the run flip-flop written at 0x24C, write enables gated by "stopped" with 0x24C not
-//               forwarded, and the shell's write-data stage rtl/gp_wdr_stage.v. Inputs soft_rst and run_hold
+//               forwarded, and the shell's write-data stage src/gp_wdr_stage.v. Inputs soft_rst and run_hold
 //               let a test bench play the shell's soft-reset sequence for a running engine.
 // The bus (cfg_we, cfg_addr, cfg_wdata) of both is a registered bus: it changes at a rising clock edge and cfg_wdata
 // changes only together with a write (as the bridge's register does).

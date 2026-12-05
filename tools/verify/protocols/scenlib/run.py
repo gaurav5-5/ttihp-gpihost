@@ -1,5 +1,5 @@
 """run.py: play a scenario on the Python chip model (gpmodel.GPIHostOracle) or on the RTL harness (tb/tb_core_harness.v with
-tb/core_harness.v around the chip blocks of rtl/), and hold what came out in one result type for the checks and the vector writer.
+tb/core_harness.v around the chip blocks of src/), and hold what came out in one result type for the checks and the vector writer.
 
 Sequence (both runs): reset with the pads at their idle levels; all host frames except the last; wait busy 0; the soft
 reset of pack_bitstream; PRE_IDLE idle clocks; the run REG_WRITE 0x03; then nclk recorded clocks with the stimulus.
@@ -123,7 +123,7 @@ def run_model(sc: Scenario, frames=None, stim=None):
 
 # ---------------------------------------------------------------- RTL
 def rtl_sources(variant):
-    """Testbench files of this suite, the chip blocks from rtl/, and the SRAM macro models from the PDK."""
+    """Testbench files of this suite, the chip blocks from src/, and the SRAM macro models from the PDK."""
     r, t = paths.RTL, paths.TB
     sram = paths.sram_verilog_dir()
     return [os.path.join(t, "tb_core_harness.v"), os.path.join(t, "core_harness.v"),
@@ -136,9 +136,9 @@ def rtl_sources(variant):
 
 
 def rtl_compile(variant):
-    """Compile once per run into out/sim. rtl/ holds one bx_block, the K=16 fabric, so only variant K16 has an RTL run."""
+    """Compile once per run into out/sim. src/ holds one bx_block, the K=16 fabric, so only variant K16 has an RTL run."""
     if variant != "K16":
-        raise RuntimeError("no RTL for bx_block variant %s: rtl/bx_block.v is the K=16 fabric" % variant)
+        raise RuntimeError("no RTL for bx_block variant %s: src/bx_block.v is the K=16 fabric" % variant)
     os.makedirs(paths.SIMWORK, exist_ok=True)
     out = os.path.join(paths.SIMWORK, "core_harness_%s.vvp" % variant)
     srcs = rtl_sources(variant)

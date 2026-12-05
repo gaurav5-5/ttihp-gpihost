@@ -1,6 +1,6 @@
 `timescale 1ns/1ps
 `default_nettype none
-// tb_core_harness.v (replay harness): plays one protocol scenario on core_harness (the real blocks of rtl/) and writes
+// tb_core_harness.v (replay harness): plays one protocol scenario on core_harness (the real blocks of src/) and writes
 // what the chip did, for gen_vectors.py to compare with the Python chip model and the protocol reference checks.
 //   Settings are plusargs (one compiled image serves every scenario): +OPS= +STIM= +OUT= +FIFO= (file paths),
 //   +NCLK= (clocks to record), +WIRED= (hex), +DRAIN= (clocks, 0 = only at the end), +HALF= (half period in ps).
