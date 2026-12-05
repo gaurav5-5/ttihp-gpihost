@@ -1,0 +1,22 @@
+# uart_rx.pdl: UART receiver, 8N1, LSB first, for E0 or E1.
+# 50 MHz clock, 115200 baud. Signal 0 (s0) is the RX line.
+ctrl   pre=13 msb=0
+timing HALF period=15           # start edge to the middle of the start bit
+timing BIT  period=31           # one bit time
+timing TAIL period=10           # short stop slot
+
+char   SMP e0=smp               # sample s0 into the RX shift register
+char   CHK e0=cmp               # compare s0 with the TX data bit (0 here)
+
+cell   FALL0 fn="a"     a=f0    # falling edge of s0
+cell   FAIL  fn="a"     a=fail  # the start-bit check failed
+cell   LOW0  fn="not a" a=s0    # s0 is low
+
+slot   IDLE  timing=HALF start=c:FALL0 next=CHECK
+slot   CHECK timing=BIT  s0=CHK next=DATA
+slot   DATA  timing=BIT  rep=7 s0=SMP next=STOP
+slot   STOP  timing=TAIL s0=SMP next=IDLE
+
+row    scope=CHECK when=c:FAIL   goto=IDLE            # glitch: back to idle
+row    scope=STOP  when=c:LOW0   goto=IDLE do=raise   # framing error
+row    scope=STOP  when=rep_done goto=IDLE do=push    # good frame

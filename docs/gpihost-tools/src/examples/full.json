@@ -1,0 +1,13 @@
+{
+  "e0": "uart_tx.pdl",
+  "e2": "toggle_e2.pdl",
+  "bx": {
+    "files": ["selxor.v"],
+    "top": "selxor",
+    "pinmap": {"in": {"a": "pi0", "b": "pi1", "sel": "pi2_rise", "f": "e0_flag0"},
+               "out": {"y": "bo0", "z": "any"}},
+    "peer_sel": 0
+  },
+  "pinmat": {"0xE18": "0x41", "0xE19": "0x48", "0xE1A": "0x4C"},
+  "run_mask": 13
+}

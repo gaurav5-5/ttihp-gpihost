@@ -1,0 +1,7 @@
+# selxor.pins: pin map for selxor.v (valid on the K=16 and the K=8 fabric)
+in  a    pi0
+in  b    pi1
+in  sel  pi2_rise
+in  f    e0_flag0
+out y    bo0
+out z    any

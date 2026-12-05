@@ -1,0 +1,150 @@
+\chapter{Encoding Tables}\label{app:enc}
+This appendix collects in one place every code the assembler emits, in the manner of an instruction listing.
+
+\begingroup\small
+\begin{longtable}{@{}L{0.20\linewidth}L{0.17\linewidth}L{0.55\linewidth}@{}}
+\caption{Statement listing: statement, word written, encoding}\label{tab:listing}\\
+\toprule Statement & Word (offset) & Encoding \\ \midrule\endfirsthead
+\toprule Statement & Word (offset) & Encoding \\ \midrule\endhead
+\code{ctrl} & \hex{240} & \code{pre | msb<<12} \\
+\code{thr} & \hex{241} & \code{N} \\
+\code{match1} & \hex{242}, \hex{243} & value, mask \\
+\code{match2} & \hex{244}, \hex{245} & value, mask \\
+\code{lfsr} & \hex{246}--\hex{249} & poly, init, residue (16 bits); \code{width | msb<<6} \\
+\code{runlen} & \hex{24A} & \code{limit | ones<<4} (A2) \\
+\code{mode} & \hex{24B} & \code{nrzi | rxsrc<<1} \\
+\code{tlu} & \hex{24D}; \hex{300}+ & \code{base}; bytes little-endian, 4 per word \\
+\code{timing} & \hex{220}+$t$ & \code{(period-1) | e1<<6 | e2<<12 | e3<<18 | ps<<24} \\
+\code{char} & \hex{200}+$c$ & \code{a0 | a1<<3 | a2<<6 | a3<<9} \\
+\code{cell} & \hex{250}+$j$ & \code{tt | a<<16 | b<<20 | c<<24 | d<<28} \\
+\code{slot} & \hex{000}+$i$ & \code{ch0 | ch1<<5 | ch2<<10 | ch3<<15 | tset<<20 | start<<23 | rep<<26 | rm<<31} \\
+ & \hex{100}+$i$ & \code{next} \\
+\code{row} & \hex{230}+$r$ & \code{next | pol<<SA | cond<<(SA+1) | any<<(SA+5) | scope<<(SA+6) | act<<(2SA+6) | 1<<(2SA+9) | win<<(2SA+10) | lk<<(2SA+12)} \\
+\bottomrule
+\end{longtable}
+\endgroup
+
+\begin{table}[H]\centering\small
+\caption{Source names and codes}\label{tab:names}
+\begin{tabularx}{\linewidth}{@{}lY@{}}\toprule
+Field & Name = code \\\midrule
+Action (\code{e0=}\ldots) & \code{hold}=0 \code{d0}=1 \code{d1}=2 \code{data}=3 \code{ndata}=4 \code{rel}=5 \code{smp}=6 \code{cmp}=7 \\
+Side action (\code{do=}) & \code{none}=0 \code{push}=1 \code{pull}=2 \code{clear}=3 \code{loadrep}=4 \code{raise}=5 \code{lower}=6 \code{reseed}=7 \code{lookup}=0 with \code{lk}=1 \\
+Start (\code{start=}) & \code{always}=0 \code{bitcnt}=1 \code{fifo}=2 \code{match}=3 \code{c:CELL}=4+cell (cells 0--3) \\
+Line (\code{when=}) & \code{rep\_done}=0 \code{bitcnt}=1 \code{fifo}=2 \code{match}=3 \code{c:CELL}=4+cell \code{residue}=10 \code{err}=11 \code{match2}=12 \code{flag0}=13 \code{fail}=14 \code{peer}=15 \\
+Window (\code{window=}) & (absent)=0 \code{before1}=1 \code{e1e2}=2 \code{after2}=3 \\
+Wire (\code{a=}\ldots) & \code{s0}--\code{s3}=0--3 \code{r0}--\code{r3}=4--7 \code{f0}--\code{f3}=8--11 \code{match}=12 \code{fail}=13 \code{peer}=14 \code{run}=15 \\
+Opcode & \code{REG\_WRITE}=\hex{01} \code{REG\_READ}=\hex{02} \code{BLOCK\_LOAD}=\hex{10} \code{BLOCK\_READ}=\hex{11} \\
+Answer & \hex{A5} done, \hex{3C} check or CRC error, \hex{F0} unknown opcode \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\chapter{Address Map}\label{app:map}
+The complete map is Table~\ref{tab:sysmap} (system), Table~\ref{tab:engmap} (one engine block),
+Table~\ref{tab:bxwords} with Figure~\ref{fig:bxcell} (fabric), Table~\ref{tab:pmout} (pin matrix) and
+Table~\ref{tab:hostregs} (host registers). In byte addresses, as used in frames:
+\begin{table}[H]\centering\small
+\caption{Byte address map}\label{tab:bytemap}
+\begin{tabular}{@{}lll@{}}\toprule
+Byte address & Word address & Block \\\midrule
+\hex{0000}--\hex{0FFF} & \hex{000}--\hex{3FF} & E0 \\
+\hex{1000}--\hex{1FFF} & \hex{400}--\hex{7FF} & E1 \\
+\hex{2000}--\hex{2FFF} & \hex{800}--\hex{BFF} & E2 \\
+\hex{3000}--\hex{37FF} & \hex{C00}--\hex{DFF} & Fabric \\
+\hex{3800}--\hex{387F} & \hex{E00}--\hex{E1F} & Pin matrix \\
+\hex{3880}--\hex{388B} & \hex{E20}--\hex{E22} & System control \\
+\hex{38C0}--\hex{38CB} & \hex{E30}--\hex{E32} & TX FIFO push \\
+\hex{3900}--\hex{390B} & \hex{E40}--\hex{E42} & RX FIFO heads (read) \\
+\hex{3940}--\hex{395F} & \hex{E50}--\hex{E57} & Status and telemetry (read) \\\bottomrule
+\end{tabular}
+\end{table}
+
+\chapter{Grammar}\label{app:grammar}
+Extended Backus--Naur form (EBNF) of the assembler language as \file{gpasm.py} parses it. Terminals are in quotes.
+Operands of one statement may appear in any order; unknown keys are ignored (not shown).
+\begin{Verbatim}[fontsize=\small]
+program    = { line } ;
+line       = [ statement ] [ "#" { any-char } ] newline ;
+statement  = ctrl | thr | match | lfsr | runlen | mode | tlu
+           | timing | char | cell | slot | row ;
+ctrl       = "ctrl" [ "pre=" num ] [ "msb=" num ] ;
+thr        = "thr" num ;
+match      = ( "match1" | "match2" ) "value=" num "mask=" num ;
+lfsr       = "lfsr" "width=" num "poly=" num [ "init=" num ]
+             [ "residue=" num ] [ "msb=" num ] ;
+runlen     = "runlen" "limit=" num [ "ones=" num ] ;
+mode       = "mode" [ "nrzi=" num ] [ "rxsrc=" num ] ;
+tlu        = "tlu" "base=" num ( "bytes=" quoted | "file=" path ) ;
+timing     = "timing" name "period=" num [ "e1=" num ] [ "e2=" num ]
+             [ "e3=" num ] [ "ps=" num ] ;
+char       = "char" name { ( "e0=" | "e1=" | "e2=" | "e3=" ) action } ;
+cell       = "cell" name "fn=" quoted { ( "a=" | "b=" | "c=" | "d=" ) wire }
+             [ "at=" num ] ;
+slot       = "slot" name "timing=" name [ "start=" start ]
+             [ "rep=" ( num | "forever" ) ] [ "next=" name ]
+             { ( "s0=" | "s1=" | "s2=" | "s3=" ) name } ;
+row        = "row" "scope=" ( name | "any" ) "when=" line-name [ "pol=" num ]
+             "goto=" name [ "do=" side ] [ "window=" window ] ;
+action     = "hold" | "d0" | "d1" | "data" | "ndata" | "rel" | "smp" | "cmp" ;
+side       = "none" | "push" | "pull" | "clear" | "loadrep" | "raise"
+           | "lower" | "reseed" | "lookup" ;
+start      = "always" | "bitcnt" | "fifo" | "match" | "c:" name ;
+line-name  = "rep_done" | "bitcnt" | "fifo" | "match" | "c:" name | "residue"
+           | "err" | "match2" | "flag0" | "fail" | "peer" ;
+window     = "before1" | "e1e2" | "after2" ;
+wire       = "s0".."s3" | "r0".."r3" | "f0".."f3" | "match" | "fail"
+           | "peer" | "run" ;
+num        = Python integer literal (int(text, 0)) ;
+quoted     = '"' { char other than '"' } '"' ;
+name       = token without "=" or white space ;
+\end{Verbatim}
+Pin-map files (Section~\ref{sec:pins}):
+\begin{Verbatim}[fontsize=\small]
+pinfile    = { [ ( "in" port net ) | ( "out" port ( "bo0".."bo7" | "any" ) ) ]
+               [ "#" comment ] newline } ;
+\end{Verbatim}
+
+\chapter{Glossary}\label{app:glossary}
+\begin{description}[leftmargin=0pt,style=nextline,itemsep=2pt]
+\item[A1--A6] Additions: optional features of an engine (Table~\ref{tab:adds}).
+\item[ASIC] Application-specific integrated circuit.
+\item[\code{bx\_block}, fabric] The array of 16 LUT4 cells with flip-flops.
+\item[Character (waveform character)] Four actions of one signal at the four events of a slot.
+\item[Condition cell] A 4-input LUT over the event bus whose output is a condition line.
+\item[Condition line] One of 16 one-bit signals tested by rows and start conditions.
+\item[CRC] Cyclic redundancy check; here CRC-16/CCITT-FALSE.
+\item[Engine] One time-slice engine, E0, E1 or E2.
+\item[Event] One of four instants of a slot, E0--E3.
+\item[Event bus] The 16 wires that condition cells read.
+\item[FIFO] First-in first-out buffer; 32-bit words, depth 4 in the model.
+\item[Frame] One host transaction: the bytes from strobe low to strobe high.
+\item[Full image] A word map that contains every word of a block, zero where unused.
+\item[LFSR] Linear-feedback shift register; here a programmable CRC unit of 1--16 bits.
+\item[LUT, LUT4] Look-up table; a LUT4 computes any function of 4 inputs.
+\item[Lane] A shared wire of the fabric that carries one external net or a far flip-flop output.
+\item[MINSLOT] The shortest slot an engine accepts: 6 clocks on E0/E1, 1 on E2.
+\item[NRZI] Non-return-to-zero inverted coding.
+\item[Pin matrix] \code{gp\_pinmat}: the routing between pins, engines and fabric.
+\item[Reaction row] A rule that moves the engine to a slot when a condition line has a given level.
+\item[RTL] Register-transfer level: the Verilog source of the hardware.
+\item[RX, TX] Receive, transmit.
+\item[SA] Slot address width: 6 on E0/E1, 5 on E2.
+\item[Side action] The action a row performs when it fires.
+\item[Slice] The time unit of a slot: $(\mathit{pre}+1)\cdot 4^{\mathit{ps}}$ clocks.
+\item[Slot] One step of an engine program.
+\item[SRAM] Static random-access memory; the 256-word memory shared by E0 and E1.
+\item[Word map] A set of (word address, 32-bit value) pairs.
+\end{description}
+
+\chapter{References}\label{app:refs}
+\begin{enumerate}[label={[\arabic*]}]
+\item Engine core RTL and its header: \file{rtl/\allowbreak{}ce\_core.v}; slot storage \file{rtl/\allowbreak{}ce\_slotsram.v},
+  \file{rtl/\allowbreak{}ce\_slotlat.v}; fabric \file{rtl/\allowbreak{}bx\_block.v} and its descriptions
+  \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}N16\_K16.json}, \file{N16\_K8.json}.
+\item Chip shell RTL: \file{rtl/\allowbreak{}gp\_host\_link.v} (frames, answers) and \file{rtl/\allowbreak{}gp\_cfg\_bridge.v} (register
+  map, status word, \code{peer\_sel} encoding).
+\item A. Waterman, K. Asanovi\'c (eds.), \emph{The RISC-V Instruction Set Manual, Volume I: User-Level ISA},
+  Document Version 2.2, RISC-V Foundation, May 2017. Used as the model for the structure and conventions of this
+  manual (document status table, bit-field diagrams, commentary paragraphs, instruction listings); no text or
+  figures were copied.
+\end{enumerate}

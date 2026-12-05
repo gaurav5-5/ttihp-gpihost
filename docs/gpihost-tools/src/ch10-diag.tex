@@ -1,0 +1,56 @@
+\chapter{Diagnostics}\label{ch:diag}
+Every message in this chapter was produced by running the tools on the input named in the first column when this
+manual was built. The tools emit no warnings; every diagnostic is an error that stops the tool.
+
+\section{Assembler}
+The assembler reports errors as \code{AsmError} with the line number. Missing required keys and unknown names
+appear as \code{KeyError} inside the message, bad numbers as \code{ValueError}. The cause is in the first column;
+the remedy is to correct that operand (ranges in Chapter~\ref{ch:asm}).
+
+\begingroup\small
+\begin{longtable}{@{}L{0.22\linewidth}lL{0.11\linewidth}L{0.52\linewidth}@{}}
+\caption{Assembler diagnostics (generated)}\label{tab:asmdiag}\\
+\toprule Cause & Eng. & Exception & Message \\ \midrule\endfirsthead
+\toprule Cause & Eng. & Exception & Message \\ \midrule\endhead
+\Rows{asm_diag.tex}
+\bottomrule
+\end{longtable}
+\endgroup
+
+\begin{commentary}
+Messages for unknown names do not say what kind of name was unknown (\code{line 1: KeyError 'Q'}), and errors in
+\code{slot} and \code{row} statements drop the \code{KeyError} word. A syntax error in a cell expression escapes
+as a Python \code{SyntaxError} without a line number. Search the source for the quoted name.
+\end{commentary}
+
+\section{Command-line behaviour on errors}
+The stand-alone script catches \code{AsmError}; the \code{gpihost.cli} command does not:
+\Listing{cli_err.txt}{generated: the same error through both entry points}
+
+\section{LUT mapper}
+\begingroup\small
+\begin{longtable}{@{}L{0.22\linewidth}lL{0.11\linewidth}L{0.52\linewidth}@{}}
+\caption{Mapper diagnostics (generated)}\label{tab:mapdiag}\\
+\toprule Cause & Fabric & Exception & Message \\ \midrule\endfirsthead
+\toprule Cause & Fabric & Exception & Message \\ \midrule\endhead
+\Rows{map_diag.tex}
+\bottomrule
+\end{longtable}
+\endgroup
+
+Remedies: bind every used input; register every output and reset it to 0; use only nets of the chosen fabric
+(Table~\ref{tab:ext}); reduce logic depth or state (16 cells, 4 levels); for a Yosys failure read
+\file{yosys.log} in the work directory (kept only with \code{outdir}). When placement fails the message is
+\code{no placement and route after 12 tries (...)}; free the output binding (\code{any}), use fewer external nets,
+or simplify the design. The stand-alone script refuses an existing output directory:
+\Listing{bxmap_exists.txt}{generated}
+
+\section{Frame builders}
+\begin{longtable}{@{}L{0.4\linewidth}L{0.55\linewidth}@{}}
+\caption{Frame builder diagnostics (generated)}\label{tab:modeldiag}\\
+\toprule Call & Exception \\ \midrule\endfirsthead
+\Rows{model_diag.tex}
+\bottomrule
+\end{longtable}
+\code{pack\_bitstream} and \code{GPIHostOracle} raise no diagnostics of their own; invalid input raises ordinary
+Python exceptions (for example a \code{TypeError} for a string \code{run\_mask}).

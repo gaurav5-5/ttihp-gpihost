@@ -1,0 +1,76 @@
+% front.tex: title page, notice of status, revision history, tool snapshot
+\begin{titlepage}
+\thispagestyle{empty}
+\sffamily
+\vspace*{30mm}
+{\Huge\bfseries GPIHost Toolchain\\[4pt] Reference Manual\par}
+\vspace{6mm}
+{\Large Assembler, LUT mapper, bitstream packer, host protocol and cycle model\par}
+\vspace{20mm}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Document number & \DocNumber \\
+Version & \DocVersion \\
+Status & \DocStatus \\
+Date & \DocDate \\
+Author & GPIHost project \\
+\bottomrule
+\end{tabular}
+\vfill
+{\small This manual describes the tool snapshot identified by the SHA-256 checksums in
+Table~\ref{tab:snapshot}. Every example output, encoded word, help text and diagnostic text in it was produced by
+running that snapshot when this document was built.\par}
+\end{titlepage}
+
+\chapter*{Notice of Status}
+\markboth{Notice of Status}{}
+\addcontentsline{toc}{chapter}{Notice of Status}
+This is a \textbf{\DocStatus} (version \DocVersion). The tools it describes were written on 5~December~2026
+and have not been reviewed. They have no version number of their own, so the
+manual identifies them by checksum (Table~\ref{tab:snapshot}). The tools may change at any time; when they do,
+rebuild this manual with \file{docs/\allowbreak{}gpihost-tools/\allowbreak{}build.sh} and compare the generated material.
+
+The manual documents what the code does, established by reading it and by running it. Where the code disagrees
+with the hardware description, the manual states the code's behaviour and lists the
+disagreement in Chapter~\ref{ch:issues}. Statements about the hardware come from the register-transfer-level (RTL)
+sources named in Appendix~\ref{app:refs}; the chip has not been fabricated.
+
+\section*{Versioning rules}
+\begin{itemize}
+\item The \emph{document number} \DocNumber{} never changes.
+\item The \emph{version} has the form MAJOR.MINOR.PATCH. MAJOR increases when a documented encoding, address,
+  frame format or command-line interface changes incompatibly. MINOR increases when content is added (a new
+  statement, function, chapter or tool) or the tool snapshot changes compatibly. PATCH increases for corrections
+  of text that do not change any documented behaviour.
+\item The \emph{status} is \emph{Draft} while any part of the manual or the tools is unreviewed, and
+  \emph{Released} after the project has reviewed the manual against the tools and frozen the snapshot.
+  A MAJOR version of 0 means the interfaces are not stable.
+\item The number, version and status are defined only in the file \file{docs/\allowbreak{}gpihost-tools/\allowbreak{}VERSION}; the date
+  is the build date. The build writes them to the title page, the footer, the revision history and the PDF
+  metadata, and into the output file name.
+\end{itemize}
+
+\section*{Revision history}
+\begin{longtable}{@{}p{16mm}p{22mm}p{16mm}p{0.6\linewidth}@{}}
+\toprule
+Version & Date & Status & Change \\
+\midrule
+\DocVersion & \DocDate & \DocStatus & First issue. Describes the snapshot of Table~\ref{tab:snapshot}, after the tools were made portable (fabric descriptions in \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}}, Yosys found on \code{PATH}); no behaviour change. \\
+\bottomrule
+\end{longtable}
+
+\section*{Tool snapshot}
+\begingroup\small
+\begin{longtable}{@{}p{0.52\linewidth}p{0.33\linewidth}r@{}}
+\caption{SHA-256 checksums of the described tool snapshot (generated at build time)}\label{tab:snapshot}\\
+\toprule
+File & SHA-256 & Bytes \\
+\midrule\endfirsthead
+\toprule File & SHA-256 & Bytes \\ \midrule\endhead
+\Rows{checksums.tex}
+\bottomrule
+\end{longtable}
+\endgroup
+The table lists every file of \file{tools/\allowbreak{}gpihost/\allowbreak{}} except Python byte-code caches (\file{\_\_pycache\_\_}) and
+hidden scratch directories; the two fabric description files are in \file{arch/\allowbreak{}}. To check a working copy against it, run
+\code{sha256sum} on the same files.

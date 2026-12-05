@@ -1,0 +1,74 @@
+\chapter{Getting Started}\label{ch:start}
+
+\section{Requirements}
+\begin{itemize}
+\item \code{python3} on \code{PATH} (a virtual environment is fine). The assembler, the
+  packer and the model use only the standard library.
+\item For the mapper: \code{yowasp-yosys} or, if that is missing, \code{yosys} on \code{PATH}
+  (constant \code{bxmap.YOSYS}; without either the mapper stops with ``yosys not found''). The directory that holds \file{bxmap.py} must be writable and must not be under
+  \file{/\allowbreak{}tmp} (Section~\ref{sec:defects}).
+\item For the tests: \code{pytest} in the same environment.
+\item The fabric description files \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}N16\_K16.json} and \file{N16\_K8.json} in the same
+  directory (called \file{arch.json} in this manual). The default (\code{gpmodel.DEFAULT\_ARCH}) is the K=16 file, found
+  relative to \file{gpmodel.py}.
+\end{itemize}
+
+\section{Running the tools}
+The tools are a Python package \code{gpihost} in \file{tools/\allowbreak{}}. Put that directory on the module path:
+\begin{Verbatim}
+$ cd <repository>
+$ export PYTHONPATH=$PWD/tools
+$ python3 -m gpihost.cli --help
+$ python3 -m pytest tools/gpihost/tests -q
+\end{Verbatim}
+\file{gpasm.py} and \file{bxmap.py} also run as scripts with their own options (Section~\ref{sec:standalone});
+\file{gpmodel.py} has no command line.
+
+\section{The smallest complete example}\label{sec:smallest}
+The program below makes E2 toggle its signal \code{s0} every clock. It defines one timing
+set of one slice, two waveform characters (drive 1, drive 0) and two slots that point at each other.
+
+\Listing{toggle_e2.pdl}{src/examples/toggle\_e2.pdl}
+
+\paragraph{Step 1: assemble.} \code{python3 -m gpihost.cli asm toggle\_e2.pdl -o toggle\_e2.cfg -e 2} writes
+\input{tog_cfg_lines.tex} lines, one word per line as \code{AAAADDDDDDDD} (4 hex digits of engine-relative word
+address, 8 of data). The file starts:
+\Listing{tog_cfg_head.txt}{generated: head of toggle\_e2.cfg}
+The assembler writes every word of the engine block (a \term{full image}), zero where the program sets nothing, so
+that no word keeps a value from an earlier program. Table~\ref{tab:togwords} shows the non-zero words and what
+they mean; Chapter~\ref{ch:model} defines every field.
+
+\begin{longtable}{@{}lll@{}}
+\caption{Non-zero words of the toggle program on E2 (generated)}\label{tab:togwords}\\
+\toprule Offset & Value & Meaning \\ \midrule\endfirsthead
+\Rows{tog_words.tex}
+\bottomrule
+\end{longtable}
+
+\paragraph{Step 2: route the pin and pack.} The manifest \file{toggle.json} names the program, routes E2's
+signal~0 to the output pin \code{uo\_out[0]}, and starts E2 only:
+\Listing{toggle.json}{src/examples/toggle.json}
+Pin-matrix word \hex{E18} controls \code{uo\_out[0]}: bit~6 enables the output and bits \code{[4:0]} = 8 select
+E2's signal~0 (Table~\ref{tab:pmout}). \code{run\_mask}~4 sets bit~2, engine E2.
+\code{python3 -m gpihost.cli pack toggle.json -o toggle.hex} writes \input{tog_nframes.tex} frames, one per line
+in hexadecimal (Table~\ref{tab:togframes}).
+
+\begin{longtable}{@{}rlrL{0.52\linewidth}@{}}
+\caption{Host frames for the toggle example (generated)}\label{tab:togframes}\\
+\toprule \# & Frame (hex, shortened) & Bytes & Meaning \\ \midrule\endfirsthead
+\toprule \# & Frame (hex, shortened) & Bytes & Meaning \\ \midrule\endhead
+\Rows{tog_frames.tex}
+\bottomrule
+\end{longtable}
+
+The frames load E2's words, the pin-matrix words and the input-filter word, then soft-reset E2 and start it.
+Section~\ref{sec:packorder} explains the order.
+
+\paragraph{Step 3: run it on the model.} Sending the frames to \code{GPIHostOracle} returns the answers
+\input{tog_resp.tex}: every frame was accepted. Twelve calls of \code{step()} then return \code{uo\_out[0]} as
+\input{tog_trace.tex}: the pin changes every clock.
+
+\begin{commentary}
+On E0 or E1 the same program is refused: a slot of one clock is shorter than the 6 clocks an SRAM engine needs to
+fetch the next slot (Section~\ref{sec:minslot}). Use E2 for slots shorter than 6 clocks.
+\end{commentary}

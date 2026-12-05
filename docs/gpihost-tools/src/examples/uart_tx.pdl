@@ -1,0 +1,17 @@
+# uart_tx.pdl: UART transmitter, 8N1, LSB first, for E0 or E1.
+# 50 MHz clock, 115200 baud: one bit = 31 slices of 14 clocks = 434 clocks.
+# Signal 1 (s1) is the TX line. The host pushes a word into the TX FIFO;
+# bits 7:0 are sent.
+ctrl   pre=13 msb=0             # slice = pre+1 = 14 clocks, LSB first
+timing BIT period=31            # one bit time
+
+char   HI  e0=d1                # drive 1 at the start of the slot
+char   LO  e0=d0                # drive 0 at the start of the slot
+char   DAT e0=data              # drive the next TX bit and shift
+
+slot   IDLE  timing=BIT rep=forever s1=HI        # line high, wait for data
+slot   START timing=BIT s1=LO  next=DATA         # start bit
+slot   DATA  timing=BIT rep=7 s1=DAT next=STOP   # 8 data bits
+slot   STOP  timing=BIT s1=HI  next=IDLE         # stop bit
+
+row    scope=IDLE when=fifo goto=START do=pull   # word waiting: load it
