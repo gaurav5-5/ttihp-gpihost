@@ -1,0 +1,88 @@
+\chapter{LUT Mapper Reference}\label{ch:bxmap}
+\file{bxmap.py} maps one synthesisable Verilog module onto the fabric and returns the fabric's word map. It runs
+Yosys, packs the netlist into cells, places and routes by simulated annealing, writes the configuration, and then
+proves the result by simulation.
+
+\section{Accepted Verilog}
+\begin{itemize}
+\item Any Verilog that YoWASP Yosys reads with \code{read\_verilog}; the module named by \code{top} is synthesised
+  flattened (\code{synth -flatten -nofsm}), mapped to 4-input LUTs (\code{abc -lut 4}).
+\item The module must have input ports named \code{clk} and \code{rst\_n}. Every flip-flop must be clocked by
+  \code{clk} on the rising edge and reset asynchronously by \code{rst\_n} (active low), to 0 or 1. After Yosys, the
+  netlist may contain only LUTs and such flip-flops; anything else (latches, memories, other clocks) is an error.
+\item Every output named in the pin map must come straight from a flip-flop that resets to 0. Fabric outputs are
+  registered; combinational outputs and outputs that reset to 1 are refused.
+\item Every input port that the logic uses must be bound in the pin map (or tied to \code{const0}/\code{const1}).
+\end{itemize}
+
+\section{Pin map}\label{sec:pins}
+The pin map binds ports to fabric nets. As a file (\code{parse\_pins}, used by the command line), one binding per
+line, \code{\#} comments:
+\begin{Verbatim}
+in  PORT  NET          # NET: a name from arch.json "ext", or const0 / const1
+out PORT  boN | any    # N = 0..7; any lets the placer choose the output
+\end{Verbatim}
+A bus bit is written \code{name[i]}. As a Python dictionary (API and manifest), \code{\{"in": \{port: net\},
+"out": \{port: N | "boN" | "any" | None\}\}}.
+
+\begin{table}[H]\centering\small
+\caption{External nets of the two fabric variants (from \file{arch.json}, list order = lane select value)}\label{tab:ext}
+\begin{tabularx}{\linewidth}{@{}lY@{}}\toprule
+Fabric & Nets \\\midrule
+K = 16 (60 nets) & \code{pi0}--\code{pi13}; \code{pi0\_rise}--\code{pi7\_rise}; \code{pi0\_fall}--\code{pi7\_fall};
+for each engine $e$ = 0--2: \code{e$e$\_pout0}--\code{e$e$\_pout3}, \code{e$e$\_flag0}, \code{e$e$\_tx\_empty},
+\code{e$e$\_rx\_avail}, \code{e$e$\_match2\_q}, \code{e$e$\_tx\_pull\_q}, \code{e$e$\_rx\_push\_q} \\
+K = 8 (28 nets) & \code{pi0}--\code{pi7}; \code{pi0\_rise}--\code{pi3\_rise}; \code{pi0\_fall}--\code{pi3\_fall};
+for each engine: \code{e$e$\_flag0}, \code{e$e$\_match2\_q}, \code{e$e$\_tx\_pull\_q}, \code{e$e$\_rx\_push\_q} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The architecture file}\label{sec:arch}
+A fabric description (\file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}N16\_K16.json} or \file{N16\_K8.json}, called \file{arch.json} in this manual)
+describes one fabric variant; it is generated together with the fabric's Verilog.
+The mapper and the model read these keys: \code{N} cells in \code{D} levels of \code{M} columns; \code{K} lanes of
+\code{lane\_w} select bits; \code{E} external nets \code{ext}; \code{SW} select bits per cell input;
+\code{cells[i]} with \code{lvl}, \code{col} and \code{pins[p]} (the $2^{SW}$ candidate nets of input $p$:
+\code{["l", j]} LUT output of cell $j$, \code{["q", j]} flip-flop of cell $j$, \code{["lane", k]}, \code{["zero"]});
+\code{lane\_src[k]} (cells whose flip-flop lane $k$ can carry); \code{lane\_vis[p]} (lanes seen by input $p$);
+\code{LOC} (first lane entry of a pin list); \code{out\_src[o]} and \code{out\_of[j]} (which cells can drive
+\code{bo}$o$); \code{nedge} (pins with edge nets); \code{addr} (word offsets: cell 0, lane 256, out 288, peer 304).
+
+Both shipped variants have N = 16, D = 4, M = 4, SW = 4 and four flip-flop feedbacks per lane; they differ in K
+(16 or 8), the external nets, and lane visibility (each lane seen by 2 of the 4 cell inputs with K = 16, by all 4
+with K = 8).
+
+\section{Placement rules and limits}\label{sec:placement}
+\begin{itemize}
+\item A cell may read the LUT output of another cell only at a lower level, so a combinational path has at most D =
+  4 LUTs. The mapper first folds LUTs into their readers when the merged inputs stay at most 4, then refuses a
+  deeper path.
+\item At most N = 16 cells. A flip-flop whose input is not a LUT of its own, or whose LUT already feeds another
+  flip-flop, takes a cell of its own.
+\item At most K distinct external nets and far flip-flop outputs, because they travel on lanes.
+\item Output \code{bo}$o$ can only come from the two cells \code{out\_src[o]}; with N = 16, \code{bo0}/\code{bo4}
+  are at level 0, \code{bo1}/\code{bo5} level 1, \code{bo2}/\code{bo6} level 2, \code{bo3}/\code{bo7} level 3. An
+  output fixed to \code{bo0} must therefore be computed in one LUT level from registered nets.
+\item Search: 12 tries (seeds \code{seed}, \code{seed}+1, \ldots) of 20000 annealing moves each; on failure the
+  mapper duplicates LUTs with more than 3 (then 2) readers and tries again.
+\item After mapping, the fabric model is run against the netlist for 600 clocks of random inputs (seed 7); any
+  output mismatch is an error.
+\end{itemize}
+
+\begin{commentary}
+The mapper is deterministic for a given seed, netlist and \file{arch.json}, but a different Yosys version can change
+the netlist and so the configuration. The equivalence check compares outputs only at the pins of the pin map, from
+reset, with random toggling; it is strong evidence, not a proof.
+\end{commentary}
+
+\section{Outputs and files}
+\code{compile\_verilog} returns the full fabric image: N cell words, K lane words, 8 output words and
+\code{peer\_sel}, zero where unused. With \code{outdir} it also writes \file{yosys.log}, \file{netlist.json},
+\file{config.bcfg} (lower-case hex lines) and \file{map.json} (\code{bomap}: chosen output per port, and
+\code{peer\_sel}). The command line \code{gpihost.cli bxmap} writes only the word file (upper-case hex). Yosys
+runs in a temporary directory created next to \file{bxmap.py} and removed afterwards.
+
+\section{Fabric variants: one design on both}
+The design \file{selxor.v} (Chapter~\ref{ch:examples}) maps on both variants with the same pin map. The number of
+words in the image follows N, K and the fixed 8 outputs: \input{selxor_K16_n.tex} words with K = 16,
+\input{selxor_K8_n.tex} with K = 8.

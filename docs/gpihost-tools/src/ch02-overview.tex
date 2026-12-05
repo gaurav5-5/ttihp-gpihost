@@ -1,0 +1,82 @@
+\chapter{Overview}\label{ch:overview}
+
+\section{The chip from the programmer's side}
+GPIHost has 20 protocol pins and a 4-pin host link. Everything between them is configured by writing 32-bit
+words over the host link (Figure~\ref{fig:block}):
+\begin{itemize}
+\item Three \term{time-slice engines}. E0 and E1 hold 64 slots each in a shared static RAM (SRAM) of 256 words;
+  E2 holds 32 slots in latches. Each engine drives and samples four logical signals \code{s0} to \code{s3}.
+\item The \term{fabric} \code{bx\_block}: 16 LUT4 cells, each with a flip-flop, in four levels. It has eight
+  registered outputs \code{bo0} to \code{bo7}.
+\item The \term{pin matrix} \code{gp\_pinmat}: selects the four input signals of each engine from 24 sources and the
+  source of each output pin from 22 sources.
+\item Six 32-bit first-in first-out buffers (FIFOs): one transmit (TX) and one receive (RX) FIFO per engine, with
+  a router (\code{pipe\_cfg}) that can feed one engine's received words into another engine's TX FIFO.
+\item The \term{host link}: a clocked serial interface with a frame strobe, data in, data out and an interrupt line.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\sffamily\footnotesize, box/.style={draw,minimum height=9mm,align=center,inner sep=3pt},
+  >={Stealth[length=2mm]}]
+\node[box,minimum width=118mm] (pm) at (0,0) {Pin matrix \texttt{gp\_pinmat}: 14 inputs (sync, filter) $\to$ engine inputs; 22 sources $\to$ 14 outputs};
+\node[box,minimum width=118mm] (pins) at (0,1.5) {20 protocol pins: \texttt{uio[7:0]} (bidirectional), \texttt{ui\_in[5:0]} (in), \texttt{uo\_out[5:0]} (out)};
+\node[box,minimum width=24mm] (e0) at (-4.6,-1.9) {Engine E0\\64 slots (SRAM)};
+\node[box,minimum width=24mm] (e1) at (-1.7,-1.9) {Engine E1\\64 slots (SRAM)};
+\node[box,minimum width=24mm] (e2) at (1.2,-1.9) {Engine E2\\32 slots (latch)};
+\node[box,minimum width=26mm] (bx) at (4.5,-1.9) {Fabric \texttt{bx\_block}\\16 LUT4 + FF};
+\node[box,minimum width=50mm] (sram) at (-3.15,-3.7) {Shared SRAM 256 $\times$ 32};
+\node[box,minimum width=56mm] (fifo) at (2.8,-3.7) {6 FIFOs + router (\texttt{pipe\_cfg})};
+\node[box,minimum width=118mm] (hl) at (0,-5.4) {Host link + configuration bridge: \texttt{REG\_WRITE}, \texttt{REG\_READ}, \texttt{BLOCK\_LOAD}, \texttt{BLOCK\_READ}};
+\node[box,minimum width=50mm] (host) at (0,-7.0) {Host (pins \texttt{ui\_in[6]}, \texttt{ui\_in[7]}, \texttt{uo\_out[6]}, \texttt{uo\_out[7]})};
+\draw[<->] (pins) -- (pm);
+\foreach \n in {e0,e1,e2,bx} \draw[<->] (\n.north) -- (\n.north |- pm.south);
+\draw[<->] (e0.south) -- (e0.south |- sram.north);
+\draw[<->] (e1.south) -- (e1.south |- sram.north);
+\draw[<->] (e2.south) -- (e2.south |- fifo.north);
+\draw[<->] (sram.south) -- (sram.south |- hl.north);
+\draw[<->] (fifo.south) -- (fifo.south |- hl.north);
+\draw[<->] (host) -- (hl);
+\end{tikzpicture}
+\caption{GPIHost from the programmer's side (simplified; configuration paths to every block run through the bridge)}\label{fig:block}
+\end{figure}
+
+\section{Tool flow}
+Figure~\ref{fig:flow} shows how source files become host frames. The assembler turns an engine program into a
+\term{word map}: a set of (word address, 32-bit value) pairs for one engine block. The mapper turns a Verilog
+module and a pin map into a word map for the fabric. The packer \code{pack\_bitstream} collects the word maps and
+the pin-matrix words, splits them into contiguous runs, wraps each run in a \code{BLOCK\_LOAD} frame, and ends with
+the two register writes that reset and start the blocks. The host sends the frames in order. The cycle model
+\code{GPIHostOracle} accepts the same frames and simulates the chip, so a program can be tried without hardware.
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}[font=\sffamily\footnotesize, f/.style={draw,rounded corners=2pt,minimum height=8mm,align=center,fill=fieldbg},
+  t/.style={draw,minimum height=8mm,align=center,thick}, >={Stealth[length=2mm]}, node distance=6mm and 6mm]
+\node[f] (pdl) {\texttt{.pdl} / \texttt{.tbl}\\engine program};
+\node[t,right=of pdl] (asm) {\texttt{gpasm}\\\texttt{assemble()}};
+\node[f,right=of asm] (wm) {engine word map\\(\texttt{.cfg})};
+\node[f,below=of pdl] (v) {\texttt{.v} + pin map\\(\texttt{.pins})};
+\node[t,right=of v] (bx) {\texttt{bxmap}\\\texttt{compile\_verilog()}};
+\node[f,right=of bx] (bwm) {fabric word map\\(\texttt{.bcfg})};
+\node[f,below=of v] (man) {manifest (\texttt{.json}):\\pin matrix, \texttt{pipe\_cfg}, run mask};
+\node[t,right=12mm of bwm] (pack) {\texttt{gpmodel}\\\texttt{pack\_bitstream()}};
+\node[f,right=of pack] (fr) {host frames\\(hex, one per line)};
+\node[t,below=of fr] (or) {\texttt{GPIHostOracle}\\or the chip};
+\draw[->] (pdl) -- (asm); \draw[->] (asm) -- (wm);
+\draw[->] (v) -- (bx); \draw[->] (bx) -- (bwm);
+\draw[->] (wm) -| (pack); \draw[->] (bwm) -- (pack); \draw[->] (man) -| (pack);
+\draw[->] (pack) -- (fr); \draw[->] (fr) -- (or);
+\end{tikzpicture}
+\caption{Tool flow from source files to host frames (\texttt{python3 -m gpihost.cli pack} runs all of it from one manifest)}\label{fig:flow}
+\end{figure}
+
+\section{What each tool checks}
+\begin{itemize}
+\item The assembler checks names, value ranges, table sizes, the additions an engine has, and the minimum slot
+  length (Section~\ref{sec:minslot}). It does not simulate the program.
+\item The mapper checks that the netlist fits the fabric (cells, levels, lanes, outputs) and then simulates the
+  configured fabric against the netlist for 600 random clocks; any mismatch is an error.
+\item The packer orders the frames by the host rules (Section~\ref{sec:hostrules}). It checks nothing about the
+  word maps it is given.
+\item The cycle model executes frames and clocks; it is a reference written from the RTL but not yet compared
+  with it (Section~\ref{sec:modelscope}).
+\end{itemize}

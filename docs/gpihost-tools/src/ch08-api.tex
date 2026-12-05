@@ -1,0 +1,108 @@
+\chapter{Python API Reference}\label{ch:api}
+Import with \code{PYTHONPATH} set to \file{tools/\allowbreak{}}: \code{from gpihost import gpasm, bxmap, gpmodel}. Word maps
+are \code{dict[int, int]} from word address to 32-bit value. Only the functions and classes below are meant for
+users; other names in the modules are internal.
+
+\newcommand{\Api}[2]{\needspace{6\baselineskip}\subsection{\texttt{#1}}\index{#1@\texttt{#1}}{\RaggedRight\hangindent=2em\hangafter=1\texttt{#2}\par}}
+
+\section{\code{gpasm}}
+\Api{assemble}{assemble(src\_text, engine\_id=0, sa=None, minslot=None, base\_dir=None, full\_image=True)}
+Assembles program text for engine \code{engine\_id} (0, 1 or 2) and returns the engine-relative word map.
+\code{sa} overrides the slot address width (default 6 for E0/E1, 5 for E2); \code{minslot} overrides MINSLOT
+(default 6 or 1); \code{base\_dir} is the directory for \code{tlu file=} (default the current directory);
+\code{full\_image=False} returns only the words the program writes. Raises \code{AsmError}.
+Example: \code{gpasm.assemble(open("uart\_tx.pdl").read(), engine\_id=0)}.
+
+\Api{Assembler}{class Assembler(engine\_id=0, sa=None, adds=None, minslot=None, base\_dir=None)}
+The object behind \code{assemble}: \code{parse(text)} then \code{build\_map(full\_image=True)}. \code{adds} is the set
+of additions (default \{1,\ldots,6\} on E0/E1, \{1,\ldots,5\} on E2); it is the only way to assemble for an engine
+without some additions. Raises \code{AsmError} for \code{engine\_id} outside 0--2 and for A6 on E2.
+
+\Api{AsmError}{exception AsmError}
+Every assembler error that the assembler detects. The message starts with \code{line N:} for errors in the source.
+Errors it does not detect escape as other exceptions (Chapter~\ref{ch:diag}).
+
+\section{\code{bxmap}}
+\Api{compile\_verilog}{compile\_verilog(files, top, pinmap, arch\_path, peer\_sel=0, full\_image=True, seed=1, tries=12, iters=20000, verify\_cycles=600, outdir=None)}
+Maps module \code{top} of the Verilog \code{files} onto the fabric of \code{arch\_path} and returns the fabric word
+map (offsets from \hex{C00}). \code{pinmap} is the dictionary of Section~\ref{sec:pins}; \code{peer\_sel} is written
+to offset \hex{130} (6 bits). \code{verify\_cycles=0} skips the equivalence check. \code{outdir} keeps the intermediate files in that directory (created if missing). Raises \code{MapError}.
+
+\Api{parse\_pins}{parse\_pins(path)}
+Reads a pin-map file and returns the pin-map dictionary. Raises \code{MapError}.
+
+\Api{BxSimModel}{class BxSimModel(arch, wmap=None)}
+Cycle model of the fabric. \code{write(addr, data)} writes one offset; \code{step(pi, eng, run=1, soft\_rst=0)}
+returns the output byte before the clock edge and advances one clock (\code{pi}: 14 bits, \code{eng}: 30 bits,
+10 per engine in the order of Table~\ref{tab:ext}); \code{bo\_val(run)} returns the outputs.
+
+\Api{MapError}{exception MapError}
+Every mapping error. The script \file{bxmap.py} prints it as \code{bxmap: DOES NOT FIT: MESSAGE}.
+
+\section{\code{gpmodel}}\label{sec:apimodel}
+\Api{crc16\_ccitt\_false}{crc16\_ccitt\_false(data, init=0xFFFF)} Returns the CRC of a byte sequence (Section~\ref{sec:frames}).
+
+\Api{reg\_write\_frame}{reg\_write\_frame(addr, data)} Returns the 3- or 4-byte \code{REG\_WRITE} frame; \code{addr} and \code{data}
+are masked to 8 bits.
+
+\Api{reg\_read\_frame}{reg\_read\_frame(addr)} Returns the 2-byte \code{REG\_READ} frame.
+
+\Api{block\_load\_frame}{block\_load\_frame(byte\_addr, payload)} Returns a \code{BLOCK\_LOAD} frame with CRC. Raises \code{ValueError}
+when the address or the length does not fit 16 bits.
+
+\Api{block\_read\_frame}{block\_read\_frame(byte\_addr, byte\_len)} Returns the 7-byte \code{BLOCK\_READ} frame. Same \code{ValueError}.
+
+Examples, generated:
+\Listing{frame_examples.txt}{generated: frame builders}
+
+\Api{gen\_trace}{gen\_trace(frame, n=4, t0=0)}
+Returns \code{(events, t\_end)}: a list of \code{(clock, frm, din)} changes for sending \code{frame} at \code{n}
+clocks per bit starting at clock \code{t0}, and the clock after the last bit. The list starts with
+\code{(t0, 0, 0)} (strobe low), and ends with the strobe high and data low. Raises \code{ValueError} for
+\code{n} $<$ 1.
+\Listing{trace_example.txt}{generated: gen\_trace}
+
+\Api{decode\_e50\_status}{decode\_e50\_status(word32)}
+Decodes the status word \hex{E50} into \code{\{"busy", "run\_ctrl", "engines": [\{"tx\_cnt", "rx\_cnt", "tx\_ovf",
+"rx\_ovf"\} \(\times\) 3]\}}.
+\Listing{e50_example.txt}{generated: decode\_e50\_status}
+
+\Api{pack\_bitstream}{pack\_bitstream(e0=None, e1=None, e2=None, bx=None, pinmat=None, filt\_bypass=0x3FFF, pipe\_cfg=0, tx\_init=None, run\_mask=None)}
+Returns the list of frames (\code{bytes}) that loads and starts the given blocks, in the order of
+Section~\ref{sec:packorder}. \code{e0}--\code{e2}: engine word maps (engine-relative). \code{bx}: fabric word map
+(offsets, or absolute addresses \hex{C00} and up). \code{pinmat}: \code{\{offset or absolute address: word\}}.
+\code{tx\_init}: \code{\{engine: [words]\}}. \code{run\_mask}: 4 bits \code{\{bx, E2, E1, E0\}}; default: the
+blocks given. It does not validate the maps.
+
+\Api{GPIHostOracle}{class GPIHostOracle(arch\_path=DEFAULT\_ARCH, fd=4, fast\_pad=1)}
+Cycle model of the chip: three engines, the fabric, the FIFOs (depth \code{fd}), the pin matrix and the host
+registers. \code{fast\_pad=1} drives pins from the engines' next-state outputs (one clock engine-to-pin), 0 from the
+registered outputs.
+\begin{itemize}
+\item \code{apply\_host\_frame(frame)} applies a whole frame at once and returns the answer bytes
+  (Table~\ref{tab:oracleans}).
+\item \code{step(ui\_in6=0, uio\_in=0)} advances one clock with pin inputs \code{ui\_in[5:0]} and \code{uio[7:0]}
+  and returns \code{uo\_out[5:0]} after the edge. \code{uio\_out}, \code{uio\_oe}, \code{engines},
+  \code{tx\_fifos}, \code{rx\_fifos}, \code{sram} and \code{run\_ctrl} are readable attributes.
+\end{itemize}
+
+\Api{Constants}{}
+\code{OP\_WRITE}=\hex{01}, \code{OP\_READ}=\hex{02}, \code{OP\_LOAD}=\hex{10}, \code{OP\_BREAD}=\hex{11},
+\code{RESP\_OK}=\hex{A5}, \code{RESP\_CRC}=\hex{3C}, \code{RESP\_BAD}=\hex{F0}, \code{DEFAULT\_ARCH} (path of
+\file{arch/\allowbreak{}N16\_K16.json} next to \file{gpmodel.py}).
+
+\section{What the cycle model does and does not model}\label{sec:modelscope}
+The model follows \file{ce\_core.v} clock by clock for slots, events, characters, rows, cells, the RX and TX
+registers, NRZI, run-length removal and the LFSR; the fabric exactly as \file{arch.json} describes it; the pin
+synchronisers, filter and output matrix; the FIFOs and the router. It has not been compared with the RTL
+simulation. It does \emph{not} model:
+\begin{itemize}
+\item frames bit by bit: \code{apply\_host\_frame} acts on a whole frame between clocks, so races between frames
+  and engine activity (host rules 5 and 8) cannot be reproduced;
+\item the SRAM fetch timing: slots of E0 and E1 change with no MINSLOT effect, and a lookup loads the TX register in
+  the same clock, where the hardware needs at least two more;
+\item busy and the restart sequence: register \hex{04} and the busy field read 0, a soft reset acts at once, and
+  absorbed requests are not modelled;
+\item the interrupt line and the interrupt mask (the mask is stored only);
+\item the clock-gated latch timing and power-on state; the model starts with every word 0.
+\end{itemize}

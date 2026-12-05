@@ -1,0 +1,151 @@
+\chapter{Host Protocol and Bitstream}\label{ch:host}
+The host loads and controls the chip through four pins: \code{ui\_in[6]} frame strobe (active low),
+\code{ui\_in[7]} data in, \code{uo\_out[6]} data out, \code{uo\_out[7]} interrupt. All are synchronous to the chip
+clock. This chapter describes the frames as \file{gpmodel.py} builds them and as the shell RTL
+(\file{gp\_host\_link.v}, \file{gp\_cfg\_bridge.v}) defines them.
+
+\section{Bit timing}
+One bit lasts N clocks, where N is register \hex{00} (reset value 4; a write of 0 is stored as 1). The host holds
+the frame strobe low for the whole frame and sends each byte least significant bit first. The chip answers on
+data out: each answer byte takes 10 bit slots (a 0, eight data bits LSB first, a 0). One slot after the last answer
+byte the interrupt line is high for one clock (frame completion). \code{gen\_trace} (Chapter~\ref{ch:api}) produces
+the pin events of a frame for a test bench.
+
+\section{Frames}\label{sec:frames}
+\FrameFig{fig:frw}{\code{REG\_WRITE} to register \hex{00} or \hex{01} (3 bytes) and to \hex{02}--\hex{FF} (4 bytes, check byte)}{4}{0,1,2,3}{%
+\bitbox{1}{\hex{01}}\bitbox{1}{addr}\bitbox{1}{data}\bitbox{1}{chk (addr $\ge$ 2)}}
+
+The check byte is \code{chk = \textasciitilde(addr \^{} data) \& 0xFF}. A frame with a wrong check byte writes
+nothing and is answered \hex{3C}. \code{reg\_write\_frame} adds the check byte for every address from \hex{02} up.
+
+\FrameFig{fig:frr}{\code{REG\_READ}}{2}{0,1}{\bitbox{1}{\hex{02}}\bitbox{1}{addr}}
+
+\FrameFig{fig:frl}{\code{BLOCK\_LOAD} ($n$ data bytes, CRC over bytes 0 to $4+n$)}{8}{0,1,2,3,4,5,6,7}{%
+\bitbox{1}{\hex{10}}\bitbox{1}{addr lo}\bitbox{1}{addr hi}\bitbox{1}{len lo}\bitbox{1}{len hi}\bitbox{1}{data[0..$n$-1]}\bitbox{1}{crc hi}\bitbox{1}{crc lo}}
+
+\FrameFig{fig:frbr}{\code{BLOCK\_READ} (header CRC over bytes 0 to 4)}{7}{0,1,2,3,4,5,6}{%
+\bitbox{1}{\hex{11}}\bitbox{1}{addr lo}\bitbox{1}{addr hi}\bitbox{1}{len lo}\bitbox{1}{len hi}\bitbox{1}{crc hi}\bitbox{1}{crc lo}}
+
+Addresses in block frames are \term{byte addresses} (word address $\times$ 4); the length is in bytes. Data bytes
+of a word are sent lowest byte first. The chip commits a word when its byte 3 arrives, before the CRC is checked.
+
+\begin{table}[H]\centering\small
+\caption{Answers}\label{tab:answers}
+\begin{tabularx}{\linewidth}{@{}lY@{}}\toprule
+Frame & Answer \\\midrule
+\code{REG\_WRITE} & \hex{A5} done; \hex{3C} check byte wrong (nothing written) \\
+\code{REG\_READ} & the register value (one byte) \\
+\code{BLOCK\_LOAD} & \hex{A5} CRC good; \hex{3C} CRC bad (words already committed stay written) \\
+\code{BLOCK\_READ} & header CRC good: \code{data[len]}, CRC hi, CRC lo (over the data only), \hex{A5}; bad: \hex{3C} \\
+other opcode & \hex{F0} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{CRC.} CRC-16/CCITT-FALSE: polynomial \hex{1021}, initial value \hex{FFFF}, no reflection, no final XOR,
+sent high byte first. The CRC of the ASCII string \code{123456789} is \input{crc_check.tex}. Because the CRC is
+appended high byte first, the CRC computed over a whole frame including its CRC bytes is 0; the model uses this to
+check frames.
+
+Table~\ref{tab:oracleans} shows answers of the cycle model to example frames, generated at build time.
+
+\begin{longtable}{@{}L{0.33\linewidth}L{0.34\linewidth}L{0.25\linewidth}@{}}
+\caption{Example frames and the cycle model's answers (generated)}\label{tab:oracleans}\\
+\toprule Frame & Bytes sent & Answer \\ \midrule\endfirsthead
+\Rows{oracle_answers.tex}
+\bottomrule
+\end{longtable}
+
+\section{Registers}\label{sec:regs}
+\begin{table}[H]\centering\small
+\caption{Host registers (\code{REG\_READ} / \code{REG\_WRITE})}\label{tab:hostregs}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Addr & Access & Content \\\midrule
+\hex{00} & R/W & Bit divider N (reset 4; 0 is stored as 1). Unchecked 3-byte write. \\
+\hex{01} & R & \code{\{6'b0, crc\_err, last\_ok\}}; every \code{REG\_READ} then clears \code{crc\_err} and sets \code{last\_ok}. Writes are ignored. \\
+\hex{02} & R/W & Interrupt mask over \code{\{any flag0, any overflow, tx\_empty[2:0], rx\_nonempty[2:0]\}} (reset 0) \\
+\hex{03} & R/W & \code{run\_ctrl[3:0]} = \code{\{bx, E2, E1, E0\}} \\
+\hex{04} & W & Soft-reset request \code{[3:0]} \\
+ & R & \code{busy[3:0]} (or restart sequence running); the cycle model returns 0 \\
+\hex{05} & W & RX FIFO pop \code{[2:0]} \\
+ & R & \code{\{2'b0, rx\_nonempty[2:0], tx\_full[2:0]\}} \\
+\hex{06} & R & Fabric outputs \code{bo[7:0]} \\
+\hex{07} & R & \code{\{2'b0, tx\_ovf[2:0], rx\_ovf[2:0]\}} \\
+others & & Read 0; writes ignored (answered \hex{A5}) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{System address map}\label{sec:sysmap}
+\begin{table}[H]\centering\small
+\caption{Word address map (byte address = 4 $\times$ word address)}\label{tab:sysmap}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Word address & Access & Content \\\midrule
+\hex{000}--\hex{3FF} & W & Engine E0 (Table~\ref{tab:engmap}) \\
+\hex{400}--\hex{7FF} & W & Engine E1 \\
+\hex{800}--\hex{BFF} & W & Engine E2 \\
+\hex{C00}--\hex{DFF} & W & Fabric (Section~\ref{sec:fabric}) \\
+\hex{E00}--\hex{E1F} & W & Pin matrix (Table~\ref{tab:pmout}); not gated by run state \\
+\hex{E20} & W & \code{[13:0]} input filter bypass, 1 = bypass (reset \hex{3FFF}) \\
+\hex{E21} & W & \code{[3:0]} soft-reset request, \code{[10:8]} FIFO flush, \code{[14:12]} RX pop, \code{[21:16]} \code{pipe\_cfg} (always written) \\
+\hex{E22} & W & \code{run\_ctrl[3:0]} \\
+\hex{E30}--\hex{E32} & W & Push the word into the TX FIFO of E0--E2 \\
+\hex{E40}--\hex{E42} & R & Head of the RX FIFO of E0--E2, not popped (0 when empty) \\
+\hex{E50} & R & Status (Figure~\ref{fig:e50}) \\
+\hex{E51} & R & \code{\{2'b0, pi[13:0], 8'b0, bo[7:0]\}} \\
+\hex{E52}--\hex{E54} & R & E0--E2: \code{\{14'b0, fail, flag0, lfsr[15:0]\}} \\
+\hex{E55}--\hex{E57} & R & E0--E2: live RX shift register \\\bottomrule
+\end{tabularx}
+\end{table}
+Byte addresses \hex{4000} and above are ignored on write and read as 0. Other words read 0.
+\code{pipe\_cfg} holds two bits per destination engine $d$, bits \code{[2d+1:2d]}: 0 = host pushes, 1--3 = the
+words that engine E0--E2 pushes into its own RX FIFO are also pushed into $d$'s TX FIFO.
+
+\WordFig{fig:e50}{Status word \hex{E50} (byte $e$ belongs to engine $e$; no field crosses a byte)}{32}{0,2,3,5,6,7,8,10,11,13,14,15,16,18,19,21,22,23,24,27,28,31}{%
+\fld{4}{run\_ctrl}\fld{4}{busy}\fld{1}{\rotatebox{90}{\tiny rxo2}}\fld{1}{\rotatebox{90}{\tiny txo2}}\fld{3}{rx2}\fld{3}{tx2}\fld{1}{\rotatebox{90}{\tiny rxo1}}\fld{1}{\rotatebox{90}{\tiny txo1}}\fld{3}{rx1}\fld{3}{tx1}\fld{1}{\rotatebox{90}{\tiny rxo0}}\fld{1}{\rotatebox{90}{\tiny txo0}}\fld{3}{rx0}\fld{3}{tx0}}
+
+\code{tx}$e$ and \code{rx}$e$ are the TX and RX FIFO counts, \code{txo}$e$ and \code{rxo}$e$ the sticky overflow
+flags (cleared by a flush), \code{busy} the busy bits (or a restart sequence) of \code{\{bx, E2, E1, E0\}}.
+\code{decode\_e50\_status} decodes this word (Section~\ref{sec:apimodel}).
+
+\section{Load order of \code{pack\_bitstream}}\label{sec:packorder}
+\code{pack\_bitstream} returns the frames in this order; each step joins consecutive word addresses into one
+\code{BLOCK\_LOAD}:
+\begin{enumerate}
+\item Raw SRAM words (engine offsets \hex{300}--\hex{3FF}) of E0, then E1, then E2.
+\item The other words of E0, E1, E2 (offsets \hex{000}--\hex{2FF}, never \hex{24C}).
+\item The fabric words, if a fabric map is given.
+\item The pin matrix, always complete: \hex{E00}--\hex{E02} and \hex{E10}--\hex{E1D}, zero where not given.
+\item \hex{E20} (\code{filt\_bypass}, default \hex{3FFF}); if \code{pipe\_cfg} is not 0, also \hex{E21} =
+  \code{pipe\_cfg}~$\ll$~16 with all three FIFO flush bits set.
+\item TX FIFO words from \code{tx\_init}, one frame per word.
+\item \code{REG\_WRITE} \hex{04} (soft reset) with the mask of the blocks given or started.
+\item \code{REG\_WRITE} \hex{03} (\code{run\_ctrl}) with \code{run\_mask}, or with the mask of the blocks given.
+\end{enumerate}
+
+\begin{commentary}
+Raw table words come first because a slot write restarts the background scan of the SRAM engine and a raw write
+does not. The soft reset is needed once after programming so that the LFSR loads its initial value. The packer
+assumes that every block is stopped: it does not stop a running chip first, and writes to a running block are
+dropped.
+\end{commentary}
+
+\section{Host rules}\label{sec:hostrules}
+A host driver must follow these rules (rule numbers are this manual's):
+\begin{enumerate}
+\item Stop a block (\code{REG\_WRITE} \hex{03}) and read \hex{03} back before loading it; configuration writes to a
+  running block are dropped and still answered \hex{A5}.
+\item Write whole words, all four bytes in one \code{BLOCK\_LOAD}, lowest address first.
+\item Send run changes, soft resets and RX pops through checked \code{REG\_WRITE} \hex{03}, \hex{04}, \hex{05}, not
+  through \hex{E21}/\hex{E22}: a block word acts at its byte 3, before the CRC is known. If \hex{E21} is used, it
+  must carry the current \code{pipe\_cfg}.
+\item Send one soft reset after programming and before the first run (the packer does).
+\item Read status (\code{REG\_READ} \hex{05} or \hex{E50}) in an earlier frame before reading an RX head; after a
+  count $c$ read and pop at most $c$ words; push at most $\mathit{FD}-c$ words into a TX FIFO that showed count $c$
+  (FD = 4 in the model), using a status read taken after the last \code{pipe\_cfg} change.
+\item After a soft-reset request, poll \hex{04} (or \hex{E50} bits \code{[27:24]}) until the block's bit is 0
+  before the next request to that block; a request during a running restart sequence is absorbed.
+\item After stopping an SRAM engine, wait until its busy bit is 0 before starting it again.
+\item Read \hex{E51}--\hex{E57} with the engine stopped, or twice and accept equal values: they can tear.
+\item Use the rising edge of the interrupt line; with attention enabled it can be high while idle.
+\item A corrupted \code{REG\_WRITE} address that becomes \hex{00} changes the divider; if an answer does not
+  decode, re-establish the divider.
+\end{enumerate}

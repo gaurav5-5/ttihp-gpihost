@@ -1,0 +1,120 @@
+% style.tex: page design of the GPIHost toolchain reference manual. One file, used by main.tex only.
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{XCharter}
+\usepackage[scaled=0.92]{sourcesanspro}
+\usepackage[varqu,varl,scaled=0.95]{zi4}
+\usepackage{textcomp}
+\usepackage[a4paper,top=27mm,bottom=27mm,left=25mm,right=25mm,headheight=14pt,headsep=8mm,footskip=12mm]{geometry}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\usepackage{titlesec}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{fancyvrb}
+\usepackage{bytefield}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\usepackage{needspace}
+\usepackage{float}
+\usepackage{makeidx}
+\usepackage{tocloft}
+\usepackage{ragged2e}
+\usepackage[hyphens]{url}
+\makeindex
+
+\definecolor{rule}{gray}{0.45}
+\definecolor{fieldbg}{gray}{0.93}
+\definecolor{linkc}{rgb}{0.05,0.20,0.45}
+
+% ---------------------------------------------------------------- headings
+\titleformat{\chapter}[display]{\sffamily\bfseries}{\Large\chaptertitlename\ \thechapter}{6pt}{\huge}
+\titlespacing*{\chapter}{0pt}{0pt}{24pt}
+\titleformat{\section}{\sffamily\bfseries\Large}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\sffamily\bfseries\large}{\thesubsection}{0.8em}{}
+\titleformat{\subsubsection}{\sffamily\bfseries\normalsize}{\thesubsubsection}{0.8em}{}
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{2}
+
+% ---------------------------------------------------------------- header and footer on every page
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\chaptermark}[1]{\markboth{\thechapter.\ #1}{}}
+\fancyhead[L]{\small\sffamily \DocTitle}
+\fancyhead[R]{\small\sffamily \leftmark}
+\fancyfoot[L]{\small\sffamily \DocNumber\quad Version \DocVersion\quad \DocStatus}
+\fancyfoot[R]{\small\sffamily Page \thepage\ of \pageref*{LastPage}}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\fancypagestyle{plain}{%
+  \fancyhf{}%
+  \fancyhead[L]{\small\sffamily \DocTitle}%
+  \fancyhead[R]{\small\sffamily \leftmark}%
+  \fancyfoot[L]{\small\sffamily \DocNumber\quad Version \DocVersion\quad \DocStatus}%
+  \fancyfoot[R]{\small\sffamily Page \thepage\ of \pageref*{LastPage}}%
+  \renewcommand{\headrulewidth}{0.4pt}\renewcommand{\footrulewidth}{0.4pt}}
+
+% ---------------------------------------------------------------- captions, lists, tables
+\captionsetup{font=small,labelfont={bf,sf},format=hang}
+\captionsetup[table]{position=top,skip=4pt}
+\setlist{itemsep=1pt,topsep=3pt}
+\renewcommand{\arraystretch}{1.12}
+\setlength{\LTpre}{6pt}
+\setlength{\LTpost}{6pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt plus 1pt}
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+
+% ---------------------------------------------------------------- listings
+\fvset{fontsize=\footnotesize,frame=lines,framerule=0.4pt,rulecolor=\color{rule},numbersep=6pt,xleftmargin=4pt}
+\newcommand{\Listing}[2]{\VerbatimInput[label={\textsf{\scriptsize #2}}]{#1}}
+
+% ---------------------------------------------------------------- commentary (rationale, in smaller italic type)
+\newenvironment{commentary}{\par\smallskip\noindent\color{black!85}\rule{\linewidth}{0.3pt}\par\nopagebreak
+  \small\itshape\setlength{\parskip}{3pt}}{\par\nopagebreak\noindent\rule{\linewidth}{0.3pt}\par\smallskip}
+
+% ---------------------------------------------------------------- bit-field diagrams: the one macro for all of them
+% \WordFig{label}{caption}{width in bits}{bit numbers to print}{boxes: \bitbox{w}{name} ...}
+\newcommand{\WordFig}[5]{%
+  \begin{figure}[H]\centering\small
+  \begin{bytefield}[bitwidth={\dimexpr 0.92\linewidth / #3\relax},bitheight=1.9\baselineskip,boxformatting={\centering\footnotesize\sffamily}]{#3}
+    \bitheader[endianness=big]{#4}\\
+    #5
+  \end{bytefield}
+  \caption{#2}\label{#1}
+  \end{figure}}
+% \FrameFig{label}{caption}{number of bytes}{byte numbers to print}{byte boxes}: frame layouts, byte 0 (sent first) on the left
+\newcommand{\FrameFig}[5]{%
+  \begin{figure}[H]\centering\small
+  \begin{bytefield}[bitwidth={\dimexpr 0.92\linewidth / #3\relax},bitheight=1.9\baselineskip,boxformatting={\centering\footnotesize\sffamily}]{#3}
+    \bitheader[endianness=little]{#4}\\
+    #5
+  \end{bytefield}
+  \caption{#2}\label{#1}
+  \end{figure}}
+\newcommand{\fld}[2]{\ifnum#1<2 \bitbox{#1}{\tiny #2}\else\bitbox{#1}{#2}\fi}
+\newcommand{\rsv}[1]{\bitbox{#1}[bgcolor=fieldbg]{\textit{0}}}
+
+% generated table rows: primitive input, so that it works inside longtable
+\makeatletter\newcommand{\Rows}[1]{\@@input #1 }\makeatother
+% ---------------------------------------------------------------- notation
+\newcommand{\hex}[1]{\texttt{0x#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\file}[1]{\texttt{#1}}
+\newcommand{\term}[1]{\emph{#1}\index{#1}}
+\newcommand{\NYD}{\textsf{\small [not yet defined]}}
+
+\usepackage[pdfusetitle=false,bookmarks=true,bookmarksnumbered=true,bookmarksopen=true,colorlinks=true,
+  linkcolor=linkc,urlcolor=linkc,citecolor=linkc,pdfpagemode=UseOutlines]{hyperref}
+\usepackage{bookmark}
+\hypersetup{pdftitle={\DocTitle},pdfsubject={\DocNumber\ version \DocVersion\ (\DocStatus): reference for gpasm, bxmap, gpmodel and the gpihost command line},
+  pdfauthor={GPIHost project},pdfkeywords={GPIHost, \DocNumber, \DocVersion, time-slice engine, assembler, LUT4, bitstream, host protocol},
+  pdfcreator={LaTeX (pdflatex), build.sh}}

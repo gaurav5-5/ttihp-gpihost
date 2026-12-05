@@ -1,0 +1,5 @@
+{
+  "e2": "toggle_e2.pdl",
+  "pinmat": {"0xE18": "0x48"},
+  "run_mask": 4
+}

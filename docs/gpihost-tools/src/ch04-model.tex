@@ -1,0 +1,371 @@
+\chapter{Programming Model}\label{ch:model}
+This chapter is the chip's equivalent of an instruction-set chapter. It defines what an engine does with its
+configuration words and gives the layout of every word the tools write. The field layouts are those of the
+hardware sources (\file{ce\_core.v}, \file{ce\_slotsram.v}, \file{gp\_cfg\_bridge.v}); the assembler and the cycle
+model use the same layouts (checked field by field for this issue, Section~\ref{sec:verified}).
+
+\section{Engines}\label{sec:engines}
+All three engines are the same core (\code{ce\_core}) with different slot storage and options
+(Table~\ref{tab:engines}). The \term{slot address width} SA sets the number of slots ($2^{SA}$) and the width of
+every slot-number field.
+
+\begin{table}[H]\centering\small
+\caption{The three engines as the assembler sees them}\label{tab:engines}
+\begin{tabular}{@{}lllllll@{}}\toprule
+Engine & Words & SA & Slots & Slot storage & Additions (default) & MINSLOT (default) \\\midrule
+E0 & \hex{000}--\hex{3FF} & 6 & 64 & shared SRAM & A1--A6 & 6 clocks \\
+E1 & \hex{400}--\hex{7FF} & 6 & 64 & shared SRAM & A1--A6 & 6 clocks \\
+E2 & \hex{800}--\hex{BFF} & 5 & 32 & latches & A1--A5 & 1 clock \\\bottomrule
+\end{tabular}
+\end{table}
+
+The \term{additions} A1 to A6 are optional hardware features of the core. The assembler refuses a statement that
+needs an addition the engine does not have. The hardware enables A1--A5 on all engines and A6 on E0 and E1.
+
+\begin{table}[H]\centering\small
+\caption{Additions and what they enable in the source language}\label{tab:adds}
+\begin{tabularx}{\linewidth}{@{}lY@{}}\toprule
+Addition & Enables \\\midrule
+A1 & Row time windows (\code{window=}) \\
+A2 & 4-bit run-length limit and \code{ones=1}; NRZI decoding (\code{nrzi=1}); condition line \code{err} \\
+A3 & Drive-data source = newest received bit (\code{rxsrc=1}) \\
+A4 & Second match register (\code{match2}), line \code{match2}, side action \code{reseed} \\
+A5 & Condition cells 4 and 5; condition lines 8--15 in rows \\
+A6 & Table lookup: \code{tlu} statement, side action \code{lookup}, register \hex{24D} (E0 and E1 only) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Signals}
+Each engine has four logical \term{signals} \code{s0}--\code{s3}. Each signal has an input level (selected by the
+pin matrix, Section~\ref{sec:pinmat}), an output value \code{pout} and an output enable \code{poe}. An engine drives
+a pin only through the pin matrix.
+
+\section{Time: clocks, slices, slots and events}\label{sec:time}
+A \term{slice} lasts $(\mathit{pre}+1)\cdot 4^{\mathit{ps}}$ clocks, where \code{pre} (0--4095) is per engine
+(register \code{ctrl}) and \code{ps} (0--3) is per timing set. A \term{slot} lasts \code{period} slices (1--64), and
+is repeated \code{rep}+1 times (\code{rep} 0--31) unless its repeat mode is ``forever''. So one pass of a
+non-forever slot lasts
+\[ \mathit{clocks} = \mathit{period}\cdot(\mathit{pre}+1)\cdot 4^{\mathit{ps}}\cdot(\mathit{rep}+1). \]
+Each slot has four \term{events}: E0 at the first clock of slice 0, and E1, E2, E3 at the first clock of the
+slices numbered by the timing set's fields \code{e1}, \code{e2}, \code{e3} (0--63). An event field larger than
+\code{period}$-1$ never fires; the assembler's default 63 therefore means ``no event'' except when
+\code{period}=64.
+
+\begin{commentary}
+The event names E0--E3 are the hardware's. They are not engine names; the text says ``engine E0'' or ``event E0''
+where both could be meant.
+\end{commentary}
+
+\section{Waveform characters}\label{sec:chars}
+A \term{waveform character} gives one action for each of the four events. A slot assigns one character to each
+signal. Table~\ref{tab:actions} lists the actions. Character 0 is predefined as \code{hold} at every event.
+
+\begin{table}[H]\centering\small
+\caption{Waveform actions (3-bit code)}\label{tab:actions}
+\begin{tabularx}{\linewidth}{@{}clY@{}}\toprule
+Code & Name & Effect at the event \\\midrule
+0 & \code{hold} & Nothing changes \\
+1 & \code{d0} & Drive 0 (\code{pout}=0, \code{poe}=1) \\
+2 & \code{d1} & Drive 1 \\
+3 & \code{data} & Drive the current TX data bit, then shift the TX register \\
+4 & \code{ndata} & Drive the complement of the TX data bit, then shift \\
+5 & \code{rel} & Release: \code{poe}=0, \code{pout} unchanged \\
+6 & \code{smp} & Sample the signal's input level into the RX shift register (bit counter +1) \\
+7 & \code{cmp} & Compare the input level with the TX data bit; a difference sets \code{fail} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+The TX data bit is bit 0 of the TX shift register (bit 31 when \code{msb}=1), or, with \code{rxsrc}=1, the newest
+received bit. The RX register shifts in from bit 31 towards bit 0 (\code{msb}=0) or from bit 0 upwards
+(\code{msb}=1). With NRZI enabled the sampled bit is 1 when the level did not change. With a run-length limit the
+engine drops a stuffed bit after \code{limit} equal bits, and flags \code{err} when the bit after the run is not the
+stuff bit.
+
+\section{Slots}\label{sec:slots}
+A \term{slot} selects a timing set, one character per signal, a \term{start condition}, a repeat count and a default
+next slot. When the engine enters a slot with a start condition, it waits until the condition line is 1 before the
+slot's time starts (code 0 means start at once). At the end of the last repetition the engine takes the
+\term{default transition} to the next slot, unless a reaction row fires in the same clock. A slot with repeat mode
+``forever'' never ends by time; only a reaction row leaves it. The first slot in the source is slot 0, where the
+engine starts.
+
+\section{Reaction rows}\label{sec:rows}
+An engine has 16 \term{reaction rows}. In each clock a row fires when it is enabled, its scope matches the current
+slot (or it has \code{any} set), its \term{condition line} equals its polarity \code{pol}, and its time window
+(A1) fits. The lowest-numbered row that fires wins: the engine jumps to the row's target slot and performs the
+row's \term{side action} (Table~\ref{tab:side}). A row beats the default transition of the same clock. The
+assembler numbers rows in source order and sets the enable bit of each row it writes.
+
+\begin{table}[H]\centering\small
+\caption{Side actions of a reaction row}\label{tab:side}
+\begin{tabularx}{\linewidth}{@{}clY@{}}\toprule
+Code & Name & Effect \\\midrule
+0 & \code{none} & Only the jump \\
+1 & \code{push} & Push the RX shift register into the RX FIFO (and into a piped TX FIFO) \\
+2 & \code{pull} & Load the TX shift register from the head of the TX FIFO and pop it \\
+3 & \code{clear} & Clear the bit counter and the run-length counter, re-initialise the LFSR (and NRZI history) \\
+4 & \code{loadrep} & The next slot's repeat count is taken from RX bits \code{[4:0]} \\
+5 & \code{raise} & Set \code{flag0} \\
+6 & \code{lower} & Clear \code{flag0} \\
+7 & \code{reseed} & Re-initialise the LFSR only (A4) \\
+(8) & \code{lookup} & A6: action field 0 plus the lookup bit; load the TX register with the table byte addressed
+by the last received byte (Section~\ref{sec:sram}) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+Windows (A1): 0 any time, 1 before event E1 has fired, 2 after E1 and before E2, 3 after E2.
+
+\section{Condition lines and condition cells}\label{sec:lines}
+Rows and start conditions test one of 16 \term{condition lines} (Table~\ref{tab:lines}). Lines 4--9 are the outputs
+of six programmable \term{condition cells}: each is a 4-input LUT over four wires of the engine's \term{event bus}
+(Table~\ref{tab:bus}).
+
+\begin{table}[H]\centering\small
+\caption{Condition lines (source names and codes)}\label{tab:lines}
+\begin{tabularx}{\linewidth}{@{}clYl@{}}\toprule
+Code & Source name & Meaning & Usable in \\\midrule
+0 & \code{rep\_done} & One-clock pulse at the last clock of the last repetition & rows \\
+1 & \code{bitcnt} & RX bit count equals \code{thr} & rows, start \\
+2 & \code{fifo} & The TX FIFO is not empty & rows, start \\
+3 & \code{match} & RX register matches match~1 under its mask & rows, start \\
+4--7 & \code{c:NAME} & Condition cells 0--3 & rows, start \\
+8--9 & \code{c:NAME} & Condition cells 4--5 (A5) & rows \\
+10 & \code{residue} & LFSR equals the residue under the width mask (A5) & rows \\
+11 & \code{err} & Run-length error (A5, A2) & rows \\
+12 & \code{match2} & RX matches match~2 (A5, A4) & rows \\
+13 & \code{flag0} & The engine's \code{flag0} (A5) & rows \\
+14 & \code{fail} & The \code{fail} flag set by \code{cmp} (A5) & rows \\
+15 & \code{peer} & The peer input, selected by \code{peer\_sel} (A5) & rows \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[H]\centering\small
+\caption{Event bus wires (cell inputs \code{a}--\code{d})}\label{tab:bus}
+\begin{tabular}{@{}cll@{}}\toprule
+Code & Source name & Meaning \\\midrule
+0--3 & \code{s0}--\code{s3} & Input level of signal 0--3 \\
+4--7 & \code{r0}--\code{r3} & Rising edge of signal 0--3 (one clock) \\
+8--11 & \code{f0}--\code{f3} & Falling edge of signal 0--3 \\
+12 & \code{match} & Match~1 \\
+13 & \code{fail} & The \code{fail} flag \\
+14 & \code{peer} & The peer input \\
+15 & \code{run} & Run-length hit of the base counter; 0 on engines with A2 (all, by default) \\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{commentary}
+Wire 15 is named \code{run} in the source language but is not the engine's run bit. With A2 enabled, as on all
+three engines, the hardware ties it to 0 and the cycle model leaves it 0. A cell that uses it reads a constant.
+\end{commentary}
+
+The \term{peer input} of engine $e$ is selected by bits \code{[2e+1:2e]} of the fabric's \code{peer\_sel} word:
+0 = \code{flag0} of engine $(e+2) \bmod 3$, 1 = \code{flag0} of engine $(e+1) \bmod 3$, 2 = fabric output
+\code{bo}$e$, 3 = fabric output \code{bo3}.
+
+\section{Minimum slot length (MINSLOT)}\label{sec:minslot}
+E0 and E1 fetch the next slot word from the shared SRAM while the current slot runs. A fetch takes 6 clocks when
+the SRAM port is free. A slot that ends by time sooner hands over a stale word. The assembler therefore refuses a
+slot whose single pass (formula in Section~\ref{sec:time}) is shorter than MINSLOT: 6 clocks on E0 and E1, 1 on E2.
+It does not check slots with \code{rep=forever}, which are left only by reaction rows whose targets are
+cached.
+
+\begin{commentary}
+The docstring of \file{gpasm.py} gives 7 clocks when the other SRAM engine is busy and 9 clocks on a slot that
+uses a table lookup. The assembler enforces neither figure; it uses one limit, 6 by default, changeable with \code{minslot=}
+(API) or \code{--minslot} (stand-alone script). Use \code{--minslot 9} when E0 and E1 run at the same time with
+lookups. See Section~\ref{sec:defects}.
+\end{commentary}
+
+\section{Engine block address map}\label{sec:engmap}
+\begin{table}[H]\centering\small
+\caption{Words of one engine block (offsets from the block base \hex{000}, \hex{400} or \hex{800})}\label{tab:engmap}
+\begin{tabularx}{\linewidth}{@{}lYl@{}}\toprule
+Offset & Word & Figure \\\midrule
+\hex{000}+$i$ & Slot $i$, low word ($i < 2^{SA}$) & \ref{fig:slotlo} \\
+\hex{100}+$i$ & Slot $i$, next-slot field & \ref{fig:slothi} \\
+\hex{200}+$i$ & Waveform character $i$ ($i<24$) & \ref{fig:char} \\
+\hex{220}+$i$ & Timing set $i$ ($i<8$) & \ref{fig:tset} \\
+\hex{230}+$i$ & Reaction row $i$ ($i<16$) & \ref{fig:row6}, \ref{fig:row5} \\
+\hex{240} & \code{ctrl}: prescaler and bit order & \ref{fig:ctrl} \\
+\hex{241} & \code{thr}: bit-count threshold & \ref{fig:regs} \\
+\hex{242}, \hex{243} & Match~1 value, mask (32 bits each) & -- \\
+\hex{244}, \hex{245} & Match~2 value, mask (A4) & -- \\
+\hex{246}, \hex{247}, \hex{248} & LFSR polynomial, initial value, residue (16 bits each) & -- \\
+\hex{249} & LFSR width and bit order & \ref{fig:regs} \\
+\hex{24A} & Run-length limit & \ref{fig:regs} \\
+\hex{24B} & Mode: NRZI, RX data source & \ref{fig:regs} \\
+\hex{24C} & Legacy run bit (alias of \code{run\_ctrl}[$e$]); never written by the tools & -- \\
+\hex{24D} & Lookup table base (A6) & \ref{fig:regs} \\
+\hex{250}+$j$ & Condition cell $j$ ($j<6$ with A5, else $j<4$) & \ref{fig:cell} \\
+\hex{300}+$k$ & Raw SRAM word $k$ (A6 engines; any engine block writes the same SRAM) & -- \\\bottomrule
+\end{tabularx}
+\end{table}
+
+All configuration words read 0 after a hardware reset. Configuration words cannot be read back by the host. The
+bridge drops writes to an engine block while that engine runs (Section~\ref{sec:hostrules}).
+
+\section{Word formats}\label{sec:words}
+Each figure shows one word; grey fields are not used and are written as 0. The tables give the assembler
+statement that sets each field and the value the assembler writes when the source does not set it.
+
+\WordFig{fig:slotlo}{Slot low word (offset \hex{000}+$i$)}{32}{0,4,5,9,10,14,15,19,20,22,23,25,26,30,31}{%
+\fld{1}{rm}\fld{5}{rep}\fld{3}{start}\fld{3}{tset}\fld{5}{ch3}\fld{5}{ch2}\fld{5}{ch1}\fld{5}{ch0}}
+
+\begin{table}[H]\centering\small
+\caption{Slot low word fields}\label{tab:slotlo}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Field & Bits & Meaning (source; default) \\\midrule
+\code{ch0}--\code{ch3} & \code{[19:0]} & Character index for signal 0--3 (\code{s0=}\ldots\code{s3=}; 0 = \code{hold}) \\
+\code{tset} & \code{[22:20]} & Timing set index (\code{timing=}, required) \\
+\code{start} & \code{[25:23]} & Start condition line 1--7, 0 = start at once (\code{start=}; \code{always}) \\
+\code{rep} & \code{[30:26]} & Extra repetitions 0--31 (\code{rep=}; 0) \\
+\code{rm} & \code{[31]} & 1 = repeat forever (\code{rep=forever}; 0) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\WordFig{fig:slothi}{Slot next-slot word (offset \hex{100}+$i$); SA = 6 on E0 and E1, 5 on E2}{32}{0,5,6,31}{%
+\rsv{26}\fld{6}{next}}
+
+\code{next} is the default next slot (\code{next=}; default: the slot itself). The assembler masks it to SA bits.
+
+\WordFig{fig:char}{Waveform character (offset \hex{200}+$i$)}{32}{0,2,3,5,6,8,9,11,12,31}{%
+\rsv{20}\fld{3}{a3}\fld{3}{a2}\fld{3}{a1}\fld{3}{a0}}
+
+\code{a0}--\code{a3} are the actions (Table~\ref{tab:actions}) at events E0--E3 (\code{e0=}\ldots\code{e3=};
+default \code{hold}).
+
+\WordFig{fig:tset}{Timing set (offset \hex{220}+$i$)}{32}{0,5,6,11,12,17,18,23,24,25,26,31}{%
+\rsv{6}\fld{2}{ps}\fld{6}{e3}\fld{6}{e2}\fld{6}{e1}\fld{6}{period$-$1}}
+
+\code{period}$-$1: the index of the last slice (\code{period=} 1--64, required). \code{e1}--\code{e3}: slice of
+events E1--E3 (default 63). \code{ps}: slice multiplier $4^{ps}$ (default 0).
+
+\WordFig{fig:row6}{Reaction row (offset \hex{230}+$i$), SA = 6 (E0, E1)}{32}{0,5,6,7,10,11,12,17,18,20,21,22,23,24,25,31}{%
+\rsv{7}\fld{1}{lk}\fld{2}{win}\fld{1}{en}\fld{3}{act}\fld{6}{scope}\fld{1}{any}\fld{4}{cond}\fld{1}{pol}\fld{6}{next}}
+
+\WordFig{fig:row5}{Reaction row (offset \hex{230}+$i$), SA = 5 (E2)}{32}{0,4,5,6,9,10,11,15,16,18,19,20,21,22,31}{%
+\rsv{10}\fld{2}{win}\fld{1}{en}\fld{3}{act}\fld{5}{scope}\fld{1}{any}\fld{4}{cond}\fld{1}{pol}\fld{5}{next}}
+
+\begin{table}[H]\centering\small
+\caption{Reaction row fields (general layout for slot address width SA)}\label{tab:row}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Field & Bits & Meaning (source; default) \\\midrule
+\code{next} & \code{[SA$-$1:0]} & Target slot (\code{goto=}, required) \\
+\code{pol} & \code{[SA]} & Level of the line that fires the row (\code{pol=}; 1) \\
+\code{cond} & \code{[SA+4:SA+1]} & Condition line (\code{when=}, required; Table~\ref{tab:lines}) \\
+\code{any} & \code{[SA+5]} & 1 = all slots (\code{scope=any}) \\
+\code{scope} & \code{[2SA+5:SA+6]} & Slot the row applies to (\code{scope=}, required) \\
+\code{act} & \code{[2SA+8:2SA+6]} & Side action (\code{do=}; \code{none}) \\
+\code{en} & \code{[2SA+9]} & Row enable; 1 in every row the assembler writes \\
+\code{win} & \code{[2SA+11:2SA+10]} & Window (\code{window=}; any time) \\
+\code{lk} & \code{[2SA+12]} & Lookup (A6, \code{do=lookup}); exists only with A6 \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\WordFig{fig:ctrl}{\code{ctrl} (offset \hex{240})}{32}{0,11,12,13,31}{%
+\rsv{19}\fld{1}{msb}\fld{12}{pre}}
+
+\code{pre}: slice prescaler, a slice of \code{ps}=0 lasts \code{pre}+1 clocks (\code{ctrl pre=}; 0). \code{msb}: 1 =
+shift MSB first (\code{ctrl msb=}; 0).
+
+\begin{figure}[H]\centering\small
+\begin{bytefield}[bitwidth={\dimexpr 0.80\linewidth / 16\relax},bitheight=1.9\baselineskip,boxformatting={\centering\footnotesize\sffamily}]{16}
+\bitheader[endianness=big]{0,1,2,3,4,5,6,15}\\
+\begin{leftwordgroup}{\hex{241}}\rsv{10}\bitbox{6}{thr}\end{leftwordgroup}\\
+\begin{leftwordgroup}{\hex{249}}\rsv{9}\bitbox{1}{msb}\bitbox{6}{width}\end{leftwordgroup}\\
+\begin{leftwordgroup}{\hex{24A}}\rsv{11}\bitbox{1}{ones}\bitbox{4}{limit}\end{leftwordgroup}\\
+\begin{leftwordgroup}{\hex{24B}}\rsv{14}\bitbox{1}{\scriptsize rxsrc}\bitbox{1}{nrzi}\end{leftwordgroup}\\
+\begin{leftwordgroup}{\hex{24D}}\rsv{14}\bitbox{2}{base}\end{leftwordgroup}
+\end{bytefield}
+\caption{Small engine registers (bits 15:0 shown; bits 31:16 are not used)}\label{fig:regs}
+\end{figure}
+
+\begin{table}[H]\centering\small
+\caption{Engine register fields}\label{tab:regs}
+\begin{tabularx}{\linewidth}{@{}lllY@{}}\toprule
+Word & Field & Bits & Meaning (source; default) \\\midrule
+\hex{241} & \code{thr} & \code{[5:0]} & Bit-count threshold for line \code{bitcnt} (\code{thr N}; 0) \\
+\hex{242}/\hex{243} & value, mask & \code{[31:0]} & \code{match1 value= mask=} (both required; 0) \\
+\hex{244}/\hex{245} & value, mask & \code{[31:0]} & \code{match2 value= mask=} (A4) \\
+\hex{246} & poly & \code{[15:0]} & \code{lfsr poly=} (required) \\
+\hex{247} & init & \code{[15:0]} & \code{lfsr init=} (0) \\
+\hex{248} & residue & \code{[15:0]} & \code{lfsr residue=} (0) \\
+\hex{249} & \code{width}, \code{msb} & \code{[5:0]}, \code{[6]} & \code{lfsr width=} 0--16 (required), \code{msb=} (0) \\
+\hex{24A} & \code{limit}, \code{ones} & \code{[3:0]}, \code{[4]} & \code{runlen limit=} (0--15 with A2, else 0--7 in \code{[2:0]}), \code{ones=} (A2; 0) \\
+\hex{24B} & \code{nrzi}, \code{rxsrc} & \code{[0]}, \code{[1]} & \code{mode nrzi=} (A2), \code{rxsrc=} (A3); 0 \\
+\hex{24D} & \code{base} & \code{[1:0]} & Lookup table base, set by \code{tlu base=} (A6) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\WordFig{fig:cell}{Condition cell (offset \hex{250}+$j$)}{32}{0,15,16,19,20,23,24,27,28,31}{%
+\fld{4}{sel d}\fld{4}{sel c}\fld{4}{sel b}\fld{4}{sel a}\fld{16}{truth table}}
+
+The truth table bit $k$ is the output for inputs $a = k_0$, $b = k_1$, $c = k_2$, $d = k_3$. The selects pick event
+bus wires (Table~\ref{tab:bus}); an unused input selects wire 0 (\code{s0}).
+
+\section{Shared SRAM and lookup tables}\label{sec:sram}
+E0 and E1 keep their slots in one 256-word SRAM (Table~\ref{tab:sram}). Writing an engine's slot words through
+offsets \hex{000}--\hex{13F} updates the SRAM; offsets \hex{300}--\hex{3FF} of an A6 engine block write SRAM word
+\code{offset}$-$\hex{300} directly. A lookup (\code{do=lookup}) reads SRAM word $\mathit{base}\cdot 64 +
+\mathit{rx}[7{:}2]$ and loads byte $\mathit{rx}[1{:}0]$ of it into the TX register, where $\mathit{rx}$ is the last
+received byte (RX bits \code{[7:0]} with \code{msb}=1, \code{[31:24]} with \code{msb}=0).
+
+\begin{table}[H]\centering\small
+\caption{Shared SRAM layout (hardware: \file{ce\_slotsram.v})}\label{tab:sram}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+SRAM words & Lookup base & Contents \\\midrule
+0--63 & 0 & E0 slot low words \\
+64--127 & 1 & E1 slot low words \\
+128--191 & 2 & Free: 256-byte lookup table (\code{tlu base=2}) \\
+192--207 & 3 & E0 next-slot fields, 4 per word (6 bits each) \\
+208--223 & 3 & E1 next-slot fields \\
+224--255 & 3 & Free: 128-byte table for received bytes \hex{80}--\hex{FF} (\code{tlu base=3}, 128 bytes) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{commentary}
+With base~3 a received byte below \hex{80} reads the next-slot fields of E0 or E1, not table data. The assembler
+accepts \code{tlu base=0} and \code{base=1}, but those tables lie on the slot words of E0 and E1 and the packer's
+full slot image overwrites them (Section~\ref{sec:defects}). Use base 2, or base 3 with 128 bytes.
+\end{commentary}
+
+\section{Fabric words}\label{sec:fabric}
+The fabric block occupies word addresses \hex{C00}--\hex{DFF} (offsets below are from \hex{C00}). Its size and
+connectivity come from \file{arch.json} (Chapter~\ref{ch:bxmap}).
+
+\WordFig{fig:bxcell}{Fabric cell word (offset \hex{000}+$i$, $i < N$), select width SW = 4}{32}{0,15,16,19,20,23,24,27,28,31}{%
+\fld{4}{sel3}\fld{4}{sel2}\fld{4}{sel1}\fld{4}{sel0}\fld{16}{truth table}}
+
+\code{sel}$p$ picks entry \code{sel}$p$ of the cell's pin-$p$ list in \file{arch.json} (\code{cells[i].pins[p]}):
+a local LUT output, a local flip-flop output, a lane, or zero. The flip-flop of cell $i$ stores the LUT output in
+every clock while the fabric runs.
+
+\begin{table}[H]\centering\small
+\caption{Other fabric words}\label{tab:bxwords}
+\begin{tabularx}{\linewidth}{@{}lllY@{}}\toprule
+Offset & Word & Bits & Meaning \\\midrule
+\hex{100}+$k$ & Lane $k$ ($k<K$) & \code{[lane\_w$-$1:0]} & Select $s$: $s < E$ is external net \code{ext[s]}; $s \ge E$ is the flip-flop of cell \code{lane\_src[k][s$-$E]} \\
+\hex{120}+$o$ & Output \code{bo}$o$ & \code{[0]} & Select of the two candidate cells \code{out\_src[o]} \\
+\hex{130} & \code{peer\_sel} & \code{[5:0]} & Peer input of each engine (Section~\ref{sec:lines}) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+Outputs \code{bo0}--\code{bo7} read 0 while the fabric is stopped.
+
+\section{Pin matrix words}\label{sec:pinmat}
+\begin{table}[H]\centering\small
+\caption{Pin matrix words (as decoded by the cycle model)}\label{tab:pmout}
+\begin{tabularx}{\linewidth}{@{}llY@{}}\toprule
+Word & Bits & Meaning \\\midrule
+\hex{E00}+$e$ & \code{[5i+4:5i]} & Input select of signal $i$ of engine $e$ ($e$ = 0--2): 0--13 \code{pi0}--\code{pi13}, 14 constant 0, 15 constant 1, 16--23 \code{bo0}--\code{bo7}, larger: 0 \\
+\hex{E10}+$p$ & \code{[4:0]} & Output select of \code{uio[$p$]} ($p$ = 0--7): 0--11 engine signals (E0 s0--s3 = 0--3, E1 = 4--7, E2 = 8--11), 12--19 \code{bo0}--\code{bo7}, 20 constant 0, 21 constant 1, larger: 0 \\
+ & \code{[6:5]} & Output enable mode: 0 off, 1 on, 2 the selected engine signal's \code{poe} (off for selects $\ge$ 12), 3 \code{bo}$[4 + (p \bmod 4)]$ \\
+ & \code{[7]} & Open drain: drive 0 when the data is 0, release when it is 1 \\
+\hex{E18}+$q$ & \code{[4:0]} & Output select of \code{uo\_out[$q$]} ($q$ = 0--5), same sources \\
+ & \code{[6]} & Output enable (0: the pin is 0) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+Pin inputs \code{pi0}--\code{pi7} are \code{uio[7:0]}, \code{pi8}--\code{pi13} are \code{ui\_in[5:0]}. Each passes
+a 2-flip-flop synchroniser and, unless bypassed by word \hex{E20}, a 3-sample filter. Words \hex{E20}--\hex{E57}
+are described with the host protocol (Table~\ref{tab:sysmap}).

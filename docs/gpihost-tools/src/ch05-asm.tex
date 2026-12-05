@@ -1,0 +1,110 @@
+\chapter{Assembler Reference}\label{ch:asm}
+\file{gpasm.py} assembles an engine program (\file{.pdl} or \file{.tbl}, same language) into a word map for one
+engine. The language is inherited from the earlier assembler \file{ce\_asm.py}; \file{gpasm.py} adds the
+\code{tlu} statement and the side action \code{lookup}. Chapter~\ref{ch:model} defines what the encoded fields do.
+
+\section{Lexical rules}\label{sec:lex}
+\begin{itemize}
+\item One statement per line. \code{\#} starts a comment that runs to the end of the line, also inside quotes.
+\item A line is split into tokens at white space; a double-quoted string (no escapes) stays one token with its
+  quotes, so \code{fn="a and b"} is one token.
+\item The first token is the statement keyword. Most operands are \code{key=value}; a token without \code{=}
+  where a key is expected is an error. Keys may come in any order; an unknown key is ignored silently.
+\item Numbers are parsed by Python's \code{int(text, 0)}: \code{42}, \code{0x2A}, \code{0b101010}, \code{0o52};
+  a leading zero on a decimal number (\code{08}) is an error.
+\item Names (timing sets, characters, cells, slots) are any token without \code{=}; they are case-sensitive.
+  The character name \code{hold} is predefined (index 0).
+\end{itemize}
+
+\section{Processing order}
+The assembler reads the file once. All statements except \code{slot} and \code{row} take effect as they are read.
+Slot names are numbered in source order as they are read, so a row or a \code{next=} may name a slot defined later;
+the slots are then encoded in order, and the rows after them. A timing set, character or cell must be defined
+before the slot or row that uses it. A later \code{ctrl}, \code{thr}, \code{match1}, \code{lfsr}, \code{runlen},
+\code{mode} or \code{tlu} statement overwrites the words of an earlier one.
+
+\begin{commentary}
+Because slots are encoded after the whole file is read, the MINSLOT check uses the last \code{ctrl pre=} value of the
+file, which is also the value written to the chip.
+\end{commentary}
+
+\section{Statements}\label{sec:stmts}
+In the syntax lines, \code{[ ]} marks an optional operand and \code{|} separates alternatives.
+
+\newcommand{\Stmt}[4]{\needspace{6\baselineskip}\subsection{\texttt{#1}}\index{#1@\texttt{#1} statement}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+Syntax & \texttt{#2} \\
+Encodes & #3 \\
+Rules & #4 \\
+\end{tabularx}\par}
+
+\Stmt{ctrl}{ctrl [pre=N] [msb=0|1]}{word \hex{240}: \code{pre} \code{[11:0]}, \code{msb} \code{[12]}}
+{\code{pre} 0--4095 (default 0), \code{msb} 0 or 1 (default 0). Also sets the \code{pre} used by the MINSLOT check.}
+
+\Stmt{thr}{thr N}{word \hex{241}}{N 0--63. The only statement with a positional operand.}
+
+\Stmt{match1, match2}{match1 value=V mask=M}{\hex{242}/\hex{243} (\code{match1}), \hex{244}/\hex{245} (\code{match2})}
+{Both keys required; values are masked to 32 bits. \code{match2} needs A4.}
+
+\Stmt{lfsr}{lfsr width=W poly=P [init=I] [residue=R] [msb=0|1]}{\hex{246} poly, \hex{247} init, \hex{248} residue (16 bits
+each), \hex{249} = \code{W | msb<<6}}{\code{width} 0--16 and \code{poly} required. \code{msb} is not range-checked.}
+
+\Stmt{runlen}{runlen limit=L [ones=0|1]}{\hex{24A}}{With A2: L 0--15 in \code{[3:0]}, \code{ones} in \code{[4]} (not
+range-checked). Without A2: L 0--7 and \code{ones=1} is refused.}
+
+\Stmt{mode}{mode [nrzi=0|1] [rxsrc=0|1]}{\hex{24B}: \code{nrzi} \code{[0]}, \code{rxsrc} \code{[1]}}
+{\code{nrzi=1} needs A2, \code{rxsrc=1} needs A3.}
+
+\Stmt{tlu}{tlu base=B bytes="HH HH ..." | file=PATH}{\hex{24D} = B; raw SRAM words at offset \hex{300}+64B (256 bytes)
+or \hex{3E0}--\hex{3FF} (base 3, 128 bytes); four bytes per word, first byte in bits \code{[7:0]}}
+{Needs A6. B 0--3. The data are hexadecimal byte values separated by white space, inline or in a file (relative to
+the source file's directory). Exactly 256 bytes, or 128 bytes with base 3; base 3 with 256 bytes is refused.
+Base 0 and 1 are accepted but unusable (Section~\ref{sec:sram}).}
+
+\Stmt{timing}{timing NAME period=P [e1=N] [e2=N] [e3=N] [ps=N]}{\hex{220}+index, Figure~\ref{fig:tset}}
+{P 1--64 slices; \code{e1}--\code{e3} 0--63 (default 63); \code{ps} 0--3 (default 0). At most 8 timing sets,
+numbered in source order. Do not define a name twice: the assembler then gives the name another index and does not report it.}
+
+\Stmt{char}{char NAME [e0=A] [e1=A] [e2=A] [e3=A]}{\hex{200}+index, Figure~\ref{fig:char}}
+{A is an action name of Table~\ref{tab:actions}; default \code{hold}. At most 24 characters including the
+predefined \code{hold}, so 23 user characters.}
+
+\Stmt{cell}{cell NAME fn="EXPR" [a=W] [b=W] [c=W] [d=W] [at=J]}{\hex{250}+J, Figure~\ref{fig:cell}}
+{W is a wire name of Table~\ref{tab:bus} (default \code{s0}). EXPR is a Boolean expression over \code{a},
+\code{b}, \code{c}, \code{d} in Python syntax (\code{and}, \code{or}, \code{not}, \code{\^}, parentheses),
+evaluated for all 16 input combinations. J places the cell; otherwise the lowest free index. Indices 0--5 with A5,
+0--3 without.}
+
+\Stmt{slot}{slot NAME timing=T [start=LINE] [rep=N|forever] [next=SLOT] [s0=C] [s1=C] [s2=C] [s3=C]}
+{slot low word \hex{000}+index and next word \hex{100}+index, Figures~\ref{fig:slotlo} and~\ref{fig:slothi}}
+{\code{start}: \code{always} (default), \code{bitcnt}, \code{fifo}, \code{match}, or \code{c:CELL} for cells
+0--3. \code{rep} 0--31 (default 0). \code{next} defaults to the slot itself. At most $2^{SA}$ slots. Subject to the
+MINSLOT check unless \code{rep=forever}.}
+
+\Stmt{row}{row scope=SLOT|any when=LINE [pol=0|1] goto=SLOT [do=ACTION] [window=W]}
+{\hex{230}+index, Figure~\ref{fig:row6}}
+{LINE is a name of Table~\ref{tab:lines} or \code{c:CELL}. ACTION is a name of Table~\ref{tab:side} (default
+\code{none}); \code{reseed} needs A4, \code{lookup} needs A6. W is \code{before1}, \code{e1e2} or \code{after2}
+(needs A1). \code{pol} is not range-checked. At most 16 rows; row order is priority order.}
+
+\section{Output}\label{sec:asmout}
+\code{assemble()} returns a dictionary from engine-relative word offset to 32-bit value. By default it is a
+\term{full image}: every slot low and next word ($2^{SA}$ each), 24 characters, 8 timing sets, 16 rows, registers
+\hex{240}--\hex{24B}, \hex{24D} (A6 only) and the condition cells (6 with A5), zero where the program sets nothing;
+raw SRAM words only where a \code{tlu} wrote them. For E0 that is \input{uarttx_count.tex} words for the UART
+transmitter of Chapter~\ref{ch:examples}; with \code{full\_image=False} the same program gives
+\input{uarttx_sparse_count.tex} words. The assembler never writes offset \hex{24C}.
+
+The command-line tools write the map as text, one word per line, sorted by address: four hexadecimal digits of
+offset and eight of value, upper case (\code{\%04X\%08X}).
+
+\section{Stand-alone use}\label{sec:standalone}
+\file{gpasm.py} runs as a script with its own options; this is the only way to reach \code{--minslot} and
+\code{--sparse} from a shell (the \code{gpihost.cli asm} command has neither):
+\Listing{help_gpasm.txt}{generated: python3 tools/gpihost/gpasm.py --help}
+It prints \code{gpasm: MESSAGE} and exits with status 1 on an assembler error.
+
+\begin{commentary}
+The \code{fn=} expression is evaluated with Python's \code{eval} with built-in functions removed. That is not a
+sandbox: do not assemble source files from people you do not trust.
+\end{commentary}
