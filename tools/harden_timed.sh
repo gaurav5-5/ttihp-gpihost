@@ -7,7 +7,8 @@
 #   extra arguments are passed to librelane, for example:
 #     -c CLOCK_PERIOD=16.67 --to OpenROAD.STAPostPNR
 #
-# Environment (defaults suit this host): PDK, PDK_ROOT, VENV, MIN_AVAIL_MB, WATCH_INTERVAL.
+# Environment: PDK_ROOT (required: the directory of the PDK store), PDK (default ihp-sg13cmos5l),
+# VENV (default: .venv of this repository), MIN_AVAIL_MB, WATCH_INTERVAL.
 # The librelane command line is the one tt_tool.py --harden builds, except for the run tag,
 # a bind mount for the real tt directory, and the extra arguments.
 # Logs: <working-copy>/logs/<run-tag>.{flow.log,mem.log,time.txt}
@@ -19,8 +20,12 @@ TAG=$2
 shift 2
 
 export PDK=${PDK:-ihp-sg13cmos5l}
-export PDK_ROOT=${PDK_ROOT:-/storage/devel/etc/TinyTapeout/pdk}
-VENV=${VENV:-/storage/devel/etc/protemu/.venv}
+if [ -z "${PDK_ROOT:-}" ]; then
+    echo "harden_timed.sh: set PDK_ROOT to the directory of the PDK store" >&2
+    exit 2
+fi
+export PDK_ROOT
+VENV=${VENV:-$(dirname "$HERE")/.venv}
 MIN_AVAIL_MB=${MIN_AVAIL_MB:-1000}
 WATCH_INTERVAL=${WATCH_INTERVAL:-20}
 

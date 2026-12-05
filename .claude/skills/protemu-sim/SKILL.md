@@ -1,13 +1,13 @@
 ---
 name: protemu-sim
-description: Run simulations of the protemu (GPIHost) chip project and show the results to the user in a form they can read at a glance. Use this skill whenever someone asks to run a simulation, run the tests, run a testbench, check that a cell or the design works, see a waveform, see what a signal does, or asks "does it pass" or "show me the results" for anything in /storage/devel/etc/protemu, and whenever you have just changed RTL, a testbench or a protocol model and need to prove it still works. It covers Verilog testbenches (Icarus Verilog), whole test suites, the Python protocol models (pytest), the cocotb project test, waveforms as text or in the Surfer viewer, and the format for presenting results.
+description: Run simulations of the protemu (GPIHost) chip project and show the results to the user in a form they can read at a glance. Use this skill whenever someone asks to run a simulation, run the tests, run a testbench, check that a cell or the design works, see a waveform, see what a signal does, or asks "does it pass" or "show me the results" for anything in the protemu repository, and whenever you have just changed RTL, a testbench or a protocol model and need to prove it still works. It covers Verilog testbenches (Icarus Verilog), whole test suites, the Python protocol models (pytest), the cocotb project test, waveforms as text or in the Surfer viewer, and the format for presenting results.
 ---
 
 # Running simulations and showing the results
 
-The owner of this project has little chip-design background and reads results in a terminal. A simulation is only useful to them if they can see, in a few lines, what was run, whether it passed, and what failed. So this skill has two halves: run the simulation with the bundled scripts (sections 1 to 5), then present it in the fixed format of section 6.
+Results are read in a terminal, often by someone with little chip-design background. A simulation is only useful to that reader if they can see, in a few lines, what was run, whether it passed, and what failed. So this skill has two halves: run the simulation with the bundled scripts (sections 1 to 5), then present it in the fixed format of section 6.
 
-All commands use absolute paths because the working directory drifts between tool calls. `SIM_SK` below stands for `/storage/devel/etc/protemu/.claude/skills/protemu-sim/scripts` (the `protemu-build` skill uses a different name, `BUILD_SK`, for its own scripts).
+All commands use absolute paths because the working directory drifts between tool calls. `ROOT` below stands for the repository root (run `git rev-parse --show-toplevel` inside the checkout) and `SIM_SK` for `$ROOT/.claude/skills/protemu-sim/scripts` (the `protemu-build` skill uses a different name, `BUILD_SK`, for its own scripts).
 
 A result counts only if you ran it in this session. If you did not run it, say "untested" and name the command that would test it.
 
@@ -21,13 +21,15 @@ A result counts only if you ran it in this session. If you did not run it, say "
 | The Tiny Tapeout top module `src/project.v` | `make` in `test/` (cocotb) | 4 |
 | A question about what a signal did | `$SIM_SK/sim.sh -w` then `$SIM_SK/wave_text.py` | 5 |
 
-Where the testbenches are today (check the board `agents/CROSSTALK.md` for newer ones):
+Where the tests are (each suite has one entry script that runs everything in it; `tools/verify/README.md` is the index):
 
-- Cell kit, current: `/storage/devel/etc/protemu/agents/claude-sonnet-o/work/cells/` (9 testbenches).
-- Host link: `/storage/devel/etc/protemu/agents/claude-sonnet-o/work/hostlink/` (has its own `run_all.sh`).
-- Latch table: `/storage/devel/etc/protemu/agents/claude-sonnet-o/work/latch_table/`.
-- Protocol models: `/storage/devel/etc/protemu/agents/claude-sonnet-o/work/models/` (217 tests).
-- Frozen, read-only originals of retired agents: `agents/opencode/`, `agents/opencode-kimi/`. Run them, do not edit them.
+- Chip shell (host link, configuration bridge, pin matrix, FIFOs), with planted faults: `$ROOT/tools/verify/shell/run_all.sh`.
+- Blocks (engine core, slot memories, LUT block), with the block generator: `$ROOT/tools/verify/blocks/run_blocks.sh`.
+- Top-level checks (lint, smoke trace, elaboration): `$ROOT/tools/verify/top/run_top_checks.sh`.
+- Protocol scenarios, replayed on the model and on the RTL: `$ROOT/tools/verify/protocols/run_all.sh`.
+- Toolchain tests (pytest): `$ROOT/tools/gpihost/tests`.
+
+The suites need `PDK_ROOT` and `PDK` in the environment and the venv's `bin` on `PATH`. The design sources are in `$ROOT/rtl/`.
 
 ## 1. One testbench
 
@@ -54,7 +56,7 @@ Build products go to a temporary directory and are removed. Nothing is written b
 ## 2. A whole directory of testbenches
 
 ```bash
-$SIM_SK/run_suite.sh /storage/devel/etc/protemu/agents/claude-sonnet-o/work/cells
+$SIM_SK/run_suite.sh <directory>
 ```
 
 It pairs `tb_NAME.v` with `NAME.v`, runs each, and prints a Markdown table plus the failing lines of each failed test. The table is already in the form the user should see; paste it, do not retype it.
@@ -69,25 +71,24 @@ runlen_golden: tb_runlen_golden.v runlen_unit.v
 pin_slice: tb_pin_slice.v pin_slice.v
 ```
 
-Put the list in the suite directory as `tests.list` if the directory is yours. If it belongs to another agent, keep the list in your own directory and pass it: `run_suite.sh -L /path/to/cells.list <directory>`. A list is the whole suite; `tb_*.v` files not named in it do not run, so name them all. `-w DIR` writes one waveform per test into `DIR`.
+Put the list in the suite directory as `tests.list` if the directory is yours. If it belongs to someone else, keep the list in your own directory and pass it: `run_suite.sh -L /path/to/cells.list <directory>`. A list is the whole suite; `tb_*.v` files not named in it do not run, so name them all. `-w DIR` writes one waveform per test into `DIR`.
 
 ## 3. Python protocol models
 
 The protocol models are plain Python that says what the chip must do on the pins (UART, SPI, I2C, CAN and so on). The RTL is checked against them.
 
 ```bash
-cd /storage/devel/etc/protemu/agents/claude-sonnet-o/work/models && \
-  PYTHONDONTWRITEBYTECODE=1 /storage/devel/etc/protemu/.venv/bin/pytest -q -p no:cacheprovider
+cd $ROOT && PATH=$ROOT/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 pytest -q -p no:cacheprovider tools/gpihost/tests
 ```
 
-Use the venv's `pytest`, not the system one: the packages are installed only in `/storage/devel/etc/protemu/.venv`. The two extra settings stop pytest from leaving `__pycache__` and `.pytest_cache` in another agent's directory. For failures add `-x --tb=short` and show the user the assertion line, not the full traceback.
+Use the venv's `pytest`, not the system one: the packages are installed only in `$ROOT/.venv`, and the venv's `bin` must be on `PATH` because the tests call yosys. The two extra settings stop pytest from leaving `__pycache__` and `.pytest_cache` beside the sources. For failures add `-x --tb=short` and show the user the assertion line, not the full traceback.
 
 ## 4. The project test (cocotb)
 
 `test/` holds the Tiny Tapeout cocotb test of the top module (`tb.v` wraps `tt_um_gaurav5_5_gpihost`, `test.py` drives it). It is the test the GitHub workflow runs.
 
 ```bash
-cd /storage/devel/etc/protemu/test && PATH=/storage/devel/etc/protemu/.venv/bin:$PATH make -B
+cd $ROOT/test && PATH=$ROOT/.venv/bin:$PATH make -B
 ```
 
 Read the result from the summary box cocotb prints (`TESTS=1 PASS=1 FAIL=0 SKIP=0`) and from `results.xml`; the exit status of `make` alone is not enough, a failed test can still leave it at 0. `make` writes `sim_build/`, `results.xml` and `tb.fst` into `test/`; all three are in `.gitignore`.
@@ -101,7 +102,7 @@ To test a probe or a branch without touching the main tree, copy `src/` and `tes
 Make the waveform, find the signal names, then draw a narrow window:
 
 ```bash
-$SIM_SK/sim.sh -w /storage/devel/etc/protemu/agents/<you>/waves/pin_slice.vcd /path/tb_pin_slice.v /path/pin_slice.v
+$SIM_SK/sim.sh -w <dir>/pin_slice.vcd /path/tb_pin_slice.v /path/pin_slice.v
 $SIM_SK/wave_text.py <file.vcd> --list rx                      # names containing "rx"
 $SIM_SK/wave_text.py <file.vcd> -s clk,cfg_filter_bypass,pad_i,rx_data --from 210 --to 290 --width 80
 $SIM_SK/wave_text.py <file.vcd> --edges dut.rx_rise            # exact times of every change
@@ -128,9 +129,9 @@ How to get a picture the user can read:
 - Name a signal by its last part (`rx_data`). When the testbench and the design both have that name, the testbench's is shown and a note says so; add the instance for the inner one (`dut.rx_data`). Buses are printed in hex.
 - Say in one sentence what the picture shows, with the times, because the user may not know what to look for.
 
-For interactive viewing the user can open the same file in the Surfer viewer: `/storage/devel/etc/surfer/surfer <file.vcd>` (gtkwave is not installed). Give them that command; do not start a graphical program yourself unless asked. cocotb's `tb.fst` opens in Surfer too; `wave_text.py` reads VCD only.
+For interactive viewing the user can open the same file in the Surfer viewer: `surfer <file.vcd>`. Give them that command; do not start a graphical program yourself unless asked. cocotb's `tb.fst` opens in Surfer too; `wave_text.py` reads VCD only.
 
-Waveform files are large and are in `.gitignore`. Put them in your own agent directory or the scratchpad and delete them when the question is answered.
+Waveform files are large and are in `.gitignore`. Put them in a scratch directory and delete them when the question is answered.
 
 ## 6. Show the results to the user
 
@@ -152,7 +153,7 @@ Rules that keep the report honest:
 - Quote result lines; do not paraphrase a `FAIL` into something milder, and do not report "passes" for a test you skipped.
 - A failing test means the design is wrong until shown otherwise. Fix the RTL. Do not edit a testbench or its expected values to turn it green; if you believe the test itself is wrong, show the user the line and your reasoning and let them decide.
 - State which RTL and which testbench you ran (directory), since several copies of the cells exist.
-- Agents posting on the board give the same table and tag it `[VERIFIED-LOCAL]`.
+- A written report gives the same table and tags it `[VERIFIED-LOCAL]`.
 
 If the user wants to keep the results, a Markdown file with the same content is enough; ask before creating one.
 
@@ -161,7 +162,7 @@ If the user wants to keep the results, a Markdown file with the same content is 
 | Symptom | Cause | What to do |
 |---|---|---|
 | `iverilog --version` fails | This build wants `-V` | Use `iverilog -V` |
-| `No module named cocotb`, `cocotb-config: not found` | System Python used | Prepend `/storage/devel/etc/protemu/.venv/bin` to `PATH` |
+| `No module named cocotb`, `cocotb-config: not found` | System Python used | Prepend `$ROOT/.venv/bin` to `PATH` |
 | Suite reports `SKIPPED` | Testbench name does not match a source file | Give a test list: `tests.list` or `-L` (section 2) |
 | `sim.sh: FAIL (no "RESULT: PASS" line ...)` | Testbench ended without a verdict, or hit `$fatal` | Run again with `-l file` and read the end of the full log |
 | A test hangs | No timeout in the testbench | Wrap the call: `timeout 300 $SIM_SK/sim.sh ...`; add a watchdog `initial #... $finish` that prints `RESULT: FAIL` |
@@ -169,6 +170,6 @@ If the user wants to keep the results, a Markdown file with the same content is 
 | SRAM macro has no behaviour in simulation | Black-box file was compiled | Compile with `-D SIM -D FUNCTIONAL` and add two files from `$PDK/libs.ref/sg13cmos5l_sram/verilog/`: the macro's own `.v` and `RM_IHPSG13_1P_core_behavioral_bm_bist.v` |
 | Clock row in `wave_text.py` is all `▒` | Window too wide | Narrow `--from/--to` or raise `--width` |
 
-`$PDK` is `/storage/devel/etc/TinyTapeout/pdk/ciel/ihp-sg13/versions/89d42ee6d2fd9b50b86a1aada6fee6673c3e6008/ihp-sg13cmos5l`.
+`$PDK` in this table is the PDK directory: `$PDK_ROOT/ihp-sg13cmos5l`, or in a ciel store `$PDK_ROOT/ciel/ihp-sg13/versions/<hash>/ihp-sg13cmos5l`.
 
 Simulation is light and may run while a hardening job holds the host. Synthesis, lint and hardening are covered by the `protemu-build` skill.

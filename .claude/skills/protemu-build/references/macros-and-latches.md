@@ -23,7 +23,7 @@ Timing to remember: the output appears 6.4 to 6.7 ns after the clock edge at the
 
 ## 2. SRAM macros: RTL and simulation
 
-Working example: `agents/probe/sram-3x/src/project.v` and `src/sram_bb.v`.
+Working example: `rtl/project.v` (instance `sram0`) and `rtl/sram_bb.v`.
 
 - **Instantiate the macro by name** and connect every pin. Unused test pins are tied off: `A_BIST_CLK`, `A_BIST_EN`, `A_BIST_MEN`, `A_BIST_WEN`, `A_BIST_REN` to 0, `A_BIST_ADDR`, `A_BIST_DIN`, `A_BIST_BM` to 0. `A_BM` is the per-bit write mask (`32'hFFFFFFFF` writes all bits). The probe ties `A_DLY` to 1.
 - **Black box for synthesis and lint.** Yosys must not try to build the memory. Add a file like `sram_bb.v` that declares the macro with `(* blackbox *)` and only its ports, wrapped in `` `ifndef SIM `` so simulation does not see it. List it in `info.yaml` `source_files`.
@@ -36,14 +36,14 @@ Working example: `agents/probe/sram-3x/src/project.v` and `src/sram_bb.v`.
       $V/RM_IHPSG13_1P_512x32_c2_bm_bist.v $V/RM_IHPSG13_1P_core_behavioral_bm_bist.v
   ```
 
-  The per-macro file is a wrapper; `RM_IHPSG13_1P_core_behavioral_bm_bist.v` holds the behaviour and is needed with it. `agents/probe/sram-3x/test/run_sim.sh` is the tested form.
+  The per-macro file is a wrapper; `RM_IHPSG13_1P_core_behavioral_bm_bist.v` holds the behaviour and is needed with it. `test/Makefile` is the tested form.
 - `synth_area.sh` on a design with macros reports the logic only; the black boxes have no area there. Add the macro area from the LEF by hand and say so.
 
 ## 3. SRAM macros: flow configuration
 
 The flow has to be told where each macro sits and how its supply pins reach the power grid. The second part is the hard one: the macro's supply pins are narrow vertical columns, and a power stripe that misses them leaves the macro unpowered (the flow then stops, or worse, reports an island). Copy the working recipe; do not derive it again unless the macro family changes.
 
-Start from `agents/probe/sram-3x/src/config.json` and `src/pdn_cfg.tcl`. The keys:
+Start from `rtl/config.json` and `rtl/pdn_cfg.tcl`. The keys:
 
 | Key | What to set |
 |---|---|
@@ -59,14 +59,14 @@ Placement rules that the recipe depends on:
 - Orientation `FS` (flipped, pins up) for macros at the bottom edge and `N` (pins down) for macros above; the Tcl script accepts only these two.
 - x position 3.36 plus a whole multiple of the stripe pitch 67.44, so the same stripe grid lands on every macro's columns (the probe uses 3.36 and 3.36 + 8 x 67.44 = 542.88). y a multiple of the row height 3.78.
 - Leave a corridor between macro columns for routing: a competitor found 31 µm failed and 81 µm routed; the probe leaves 122.9 µm.
-- **Put all macros in one row at the bottom edge, logic in one open region above them.** Do not stack a second macro row: it walls off the logic near the pads from the logic at the macro pin faces. Measured (probe `sram-e2`, four macros in two rows, 1 Dec 2026): global-route overflow 419 with under 28 % track usage, 54 % of it on blocked tracks over the macros and 27 % on the pin faces, carried by 6 to 16 nets that cross a macro; detailed routing then ends with 50 to 55 shorts after 70 to 85 min. Lower density did not cure it (450 / 198 / 1,362 at 50 / 40 / 30 %), and extra `ROUTING_OBSTRUCTIONS` changed nothing because the macro LEF already blocks the area. The one-row layout (`agents/probe/fit`) reaches overflow 0 with 2 and with 3 macros.
-- **Global-route overflow must be 0 before a full route is worth running.** With `GRT_ALLOW_CONGESTION` 1 the flow carries overflow on into detailed routing, which grinds for an hour and ends in shorts. Run `--to OpenROAD.STAMidPNR-3` first (minutes) and read the GRT table. To see where overflow lies, replay the global-routing step with `-congestion_report_file` (`agents/probe/sram-e2-dens/cgmap.tcl`, `cgmap_classes.py`).
-- The 512x32 and 256x32 macros share width and column pattern. Another family (x8, x16, x64, two-port) needs its columns read from the LEF and the numbers derived again; `agents/probe/sram-3x/check_stripes.py` recomputes the stripe-in-column check from the LEFs, and the README there explains the arithmetic.
+- **Put all macros in one row at the bottom edge, logic in one open region above them.** Do not stack a second macro row: it walls off the logic near the pads from the logic at the macro pin faces. Measured (probe `sram-e2`, four macros in two rows, 1 Dec 2026): global-route overflow 419 with under 28 % track usage, 54 % of it on blocked tracks over the macros and 27 % on the pin faces, carried by 6 to 16 nets that cross a macro; detailed routing then ends with 50 to 55 shorts after 70 to 85 min. Lower density did not cure it (450 / 198 / 1,362 at 50 / 40 / 30 %), and extra `ROUTING_OBSTRUCTIONS` changed nothing because the macro LEF already blocks the area. The one-row layout reaches overflow 0 with 2 and with 3 macros.
+- **Global-route overflow must be 0 before a full route is worth running.** With `GRT_ALLOW_CONGESTION` 1 the flow carries overflow on into detailed routing, which grinds for an hour and ends in shorts. Run `--to OpenROAD.STAMidPNR-3` first (minutes) and read the GRT table. To see where overflow lies, replay the global-routing step with `-congestion_report_file`.
+- The 512x32 and 256x32 macros share width and column pattern. Another family (x8, x16, x64, two-port) needs its columns read from the LEF and the numbers derived again: recompute from the macro LEFs that every power stripe crossing a macro lies inside a power column of its own net.
 
 Check the power hookup alone before spending a full run:
 
 ```bash
-/storage/devel/etc/protemu/tools/harden_timed.sh <working-copy> <tag>-pdn --to Checker.PowerGridViolations
+$ROOT/tools/harden_timed.sh <working-copy> <tag>-pdn --to Checker.PowerGridViolations
 grep -c "LOOMPDN BAD" <working-copy>/logs/<tag>-pdn.flow.log      # must be 0
 grep "stripe(s)" <working-copy>/logs/<tag>-pdn.flow.log           # one line per supply pin, 3 per macro
 ```
@@ -80,13 +80,13 @@ The full run of that probe (`sram-3x`, tag `sram3x-20`, 20 ns, 1 Dec 2026) also 
 - 51 Magic "illegal overlap" messages (the macro's Metal4 obstruction under the power stripes); expected with this recipe, KLayout DRC is clean.
 - LVS treats each macro as an empty box, so it may not catch swapped macro pins. Simulation with the PDK models is the check for that.
 
-Not yet verified here: the Tiny Tapeout precheck on a layout with macros, a gate-level simulation, a 16.67 ns run. If the Tcl method fails on a newer LibreLane, `agents/probe/sram-3x/variants/official-plugin/` holds the method of the official Tiny Tapeout SRAM example.
+Not yet verified here: the Tiny Tapeout precheck on a layout with macros, a gate-level simulation, a 16.67 ns run. If the Tcl method fails on a newer LibreLane, use the method of the official Tiny Tapeout SRAM example.
 
 In the timing reports, read the paths that start at `sramN/A_DOUT[*]` and those that end at `sramN/A_ADDR[*]` or `A_DIN[*]`, at the slow corner for setup and for hold as well (the macro's hold requirement is up to 1.38 ns).
 
 ## 4. Latch arrays
 
-A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² per cell), so small configuration tables are built from latches. The default flow fights them in three places. Working example: `agents/claude-sonnet-o/work/latch_table/` (`latch_words.v`, `pnr.sdc`, README).
+A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² per cell), so small configuration tables are built from latches. The default flow fights them in three places. Working example: `rtl/ce_lword.v` with `rtl/pnr.sdc`.
 
 **RTL pattern** (one word of the table):
 
@@ -111,6 +111,6 @@ A latch stores one bit in less area than a flip-flop (30.84 against 48.99 µm² 
 
 Measured (`[VERIFIED-LOCAL]`): in synthesis a 32 x 64 table is 67,557 µm² write-only (33.0 µm² per bit) and 94,203 µm² with a 32:1 read port (46.0 per bit).
 
-Verified through our whole flow, 1 Dec 2026 (probe `agents/probe/latch-table/`, run `lt-drt64`, 2,048 latches, 32 clock gates, 20 ns): lint passes with the inline waivers and `LINTER_ERROR_ON_LATCH` left on; the post-clock-tree resizer takes 5 s with `pnr.sdc`; all latches and one `sg13cmos5l_lgcp_1` per word are in the flow netlist; global-route overflow 0; routing DRC 0; KLayout DRC 0; LVS match; antenna 0; hold +0.61 / +0.28 / +0.09 ns (slow / typ / fast). Placed, the whole probe is 62 µm² per stored bit, and it needs almost no hold buffers (68, under 1 % of cell area, against 12 to 17 % in flip-flop designs). Two things to know when reading its timing: the standard report shows setup 0.000 on every latch data pin (time borrowing, by design), so query the flop-to-latch, latch-to-flop and flop-to-flop paths by name (`agents/probe/latch-table/src/latch_paths.tcl`). Run that query only as an STA-only step on a copy of a finished run (`-c STA_EXTRA_CORNER_TCL_FILE=<file inside the working copy>` with `--to OpenROAD.STAPostPNR`), never inside a flow run: the flow executes the file at every STA step, and on a design with 5,784 latches one mid-flow step took 11 min 42 s instead of 50 s; and a latch has no reset, so either the host writes every word or the design sweeps all words to 0 while reset is held, which needs a clock edge during reset (`agents/probe/fit-cl/`, board [139]). Not verified: the Tiny Tapeout precheck on a latch design.
+Verified through our whole flow, 1 Dec 2026 (a latch-table probe, 2,048 latches, 32 clock gates, 20 ns): lint passes with the inline waivers and `LINTER_ERROR_ON_LATCH` left on; the post-clock-tree resizer takes 5 s with `pnr.sdc`; all latches and one `sg13cmos5l_lgcp_1` per word are in the flow netlist; global-route overflow 0; routing DRC 0; KLayout DRC 0; LVS match; antenna 0; hold +0.61 / +0.28 / +0.09 ns (slow / typ / fast). Placed, the whole probe is 62 µm² per stored bit, and it needs almost no hold buffers (68, under 1 % of cell area, against 12 to 17 % in flip-flop designs). Two things to know when reading its timing: the standard report shows setup 0.000 on every latch data pin (time borrowing, by design), so query the flop-to-latch, latch-to-flop and flop-to-flop paths by name. Run that query only as an STA-only step on a copy of a finished run (`-c STA_EXTRA_CORNER_TCL_FILE=<file inside the working copy>` with `--to OpenROAD.STAPostPNR`), never inside a flow run: the flow executes the file at every STA step, and on a design with 5,784 latches one mid-flow step took 11 min 42 s instead of 50 s; and a latch has no reset, so either the host writes every word or the design sweeps all words to 0 while reset is held, which needs a clock edge during reset. Not verified: the Tiny Tapeout precheck on a latch design.
 
-Two limits found on the first real latch design (three engines, 5,784 latches, run `agents/probe/fit-cl/wc/C5L-n3/runs/C5L-n3-full`, board [158]). First, the probe had no path from a latch into a flip-flop, the engine has: write-data flip-flop, through the transparent latch, through logic, into a flip-flop, checked as ONE cycle. With time borrowing this failed setup at the slow corner by 1.72 ns on 145 endpoints, while routing DRC, KLayout DRC and LVS were clean. So a latch word that feeds logic needs either a design rule that the word is never written and used in the same cycle, stated in the SDC as a multicycle or false path from the write-data flip-flops and justified in the RTL, or a longer clock. Neither has been tried here. Second, for setup on a latch design the flow's own `summary.rpt` and `max.rpt` are the authority: a `find_timing_paths -from <latch clock pin>` query starts at the opening edge and leaves out the time borrowed on the D side, so it showed +3.25 ns on the paths that really fail by 1.72 ns. Use the path query for flop-to-latch and flop-to-flop only.
+Two limits found on the first real latch design (three engines, 5,784 latches). First, the probe had no path from a latch into a flip-flop, the engine has: write-data flip-flop, through the transparent latch, through logic, into a flip-flop, checked as ONE cycle. With time borrowing this failed setup at the slow corner by 1.72 ns on 145 endpoints, while routing DRC, KLayout DRC and LVS were clean. So a latch word that feeds logic needs either a design rule that the word is never written and used in the same cycle, stated in the SDC as a multicycle or false path from the write-data flip-flops and justified in the RTL, or a longer clock. Neither has been tried here. Second, for setup on a latch design the flow's own `summary.rpt` and `max.rpt` are the authority: a `find_timing_paths -from <latch clock pin>` query starts at the opening edge and leaves out the time borrowed on the D side, so it showed +3.25 ns on the paths that really fail by 1.72 ns. Use the path query for flop-to-latch and flop-to-flop only.
