@@ -167,13 +167,15 @@ E0 and E1 fetch the next slot word from the shared SRAM while the current slot r
 the SRAM port is free. A slot that ends by time sooner hands over a stale word. The assembler therefore refuses a
 slot whose single pass (formula in Section~\ref{sec:time}) is shorter than MINSLOT: 6 clocks on E0 and E1, 1 on E2.
 It does not check slots with \code{rep=forever}, which are left only by reaction rows whose targets are
-cached.
+cached. The target slot of a \code{do=loadrep} row takes its repeat count from the received bits, which can be 0,
+so the assembler checks that slot with one period only.
 
 \begin{commentary}
-The docstring of \file{gpasm.py} gives 7 clocks when the other SRAM engine is busy and 9 clocks on a slot that
-uses a table lookup. The assembler enforces neither figure; it uses one limit, 6 by default, changeable with \code{minslot=}
-(API) or \code{--minslot} (stand-alone script). Use \code{--minslot 9} when E0 and E1 run at the same time with
-lookups. See Section~\ref{sec:defects}.
+When both E0 and E1 run from the shared SRAM concurrently, an arbitration stall adds one clock (7 clocks); pass
+\code{dual\_sram=True} (API) or \code{--dual-sram} (command line) to enforce 7 clocks on non-forever slots. When a
+reaction row uses \code{do=lookup}, the assembler automatically requires its target slot (unless \code{rep=forever})
+to last at least 9 clocks so the lookup read and next-slot prefetch both complete before the target slot ends. An
+explicit \code{minslot=} / \code{--minslot} overrides the base limit.
 \end{commentary}
 
 \section{Engine block address map}\label{sec:engmap}
@@ -324,9 +326,9 @@ SRAM words & Lookup base & Contents \\\midrule
 \end{table}
 
 \begin{commentary}
-With base~3 a received byte below \hex{80} reads the next-slot fields of E0 or E1, not table data. The assembler
-accepts \code{tlu base=0} and \code{base=1}, but those tables lie on the slot words of E0 and E1 and the packer's
-full slot image overwrites them (Section~\ref{sec:defects}). Use base 2, or base 3 with 128 bytes.
+The assembler refuses \code{tlu base=0} and \code{base=1}, and \code{pack\_bitstream} refuses raw SRAM offsets
+\hex{300}--\hex{37F}, because words 0--127 hold the slot low words of E0 and E1. Use base 2 (256 bytes), or base 3
+with 128 bytes; with base 3, a received byte below \hex{80} reads the next-slot fields of E0 or E1 in hardware.
 \end{commentary}
 
 \section{Fabric words}\label{sec:fabric}

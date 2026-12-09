@@ -1,7 +1,7 @@
 # The single source of the document identity. build.sh reads these lines.
 # Bump VERSION by the rules in the preface; set STATUS to Draft or Released.
 DOCNUM=GPIH-TR-001
-VERSION=0.1.0
+VERSION=0.2.0
 STATUS=Draft
 TITLE="GPIHost Toolchain Reference Manual"
 SLUG=gpihost-toolchain-reference

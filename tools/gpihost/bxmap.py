@@ -18,7 +18,42 @@ import subprocess
 import sys
 import tempfile
 
-YOSYS = shutil.which("yowasp-yosys") or shutil.which("yosys")
+def _find_yosys():
+    for name in ("yowasp-yosys", "yosys"):
+        beside = os.path.join(os.path.dirname(sys.executable), name)
+        if os.path.isfile(beside) and os.access(beside, os.X_OK):
+            return beside
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def _is_tmp_path(p):
+    rp = os.path.realpath(p)
+    return rp == "/tmp" or rp.startswith("/tmp/")
+
+
+def _pick_staging_parent(outdir=None):
+    """Pick a writable staging parent directory outside /tmp (required by YoWASP) and outside the package tree."""
+    candidates = []
+    if outdir is not None:
+        candidates.append(os.path.abspath(outdir))
+    try:
+        candidates.append(os.path.abspath(os.getcwd()))
+    except OSError:
+        pass
+    for c in candidates:
+        if not _is_tmp_path(c) and os.path.isdir(c) and os.access(c, os.W_OK):
+            return c
+    cache_dir = os.path.join(os.path.expanduser("~"), ".cache", "gpihost")
+    if not _is_tmp_path(cache_dir):
+        os.makedirs(cache_dir, exist_ok=True)
+        return cache_dir
+    return os.path.abspath(os.getcwd())
+
+
+YOSYS = _find_yosys()
 SPEC_ENG = ["pout0", "pout1", "pout2", "pout3", "flag0", "tx_empty", "rx_avail", "match2_q", "tx_pull_q", "rx_push_q"]
 
 
@@ -27,9 +62,10 @@ class MapError(Exception):
 
 
 def run_yosys(files, top, outdir, lut=4):
-    """Run YoWASP Yosys in a workspace-visible directory (never /tmp)."""
-    ws_base = os.path.dirname(os.path.abspath(__file__))
+    """Run YoWASP Yosys in a writable directory outside /tmp without writing into the package folder."""
+    yosys_bin = _find_yosys() or YOSYS
     os.makedirs(outdir, exist_ok=True)
+    ws_base = _pick_staging_parent(outdir)
     with tempfile.TemporaryDirectory(dir=ws_base, prefix=".yosys_map_") as stage:
         staged_files = []
         for idx, f in enumerate(files):
@@ -54,9 +90,9 @@ def run_yosys(files, top, outdir, lut=4):
         ]
         with open(ys, "w") as fh:
             fh.write("\n".join(lines) + "\n")
-        if not YOSYS:
+        if not yosys_bin:
             raise MapError("yosys not found: put yowasp-yosys or yosys on PATH")
-        r = subprocess.run([YOSYS, ys], capture_output=True, text=True)
+        r = subprocess.run([yosys_bin, ys], capture_output=True, text=True)
         with open(os.path.join(outdir, "yosys.log"), "w") as fh:
             fh.write(r.stdout + r.stderr)
         if r.returncode != 0:
@@ -1004,7 +1040,7 @@ def compile_verilog(
         if bo is not None and not 0 <= bo < arch["nout"]:
             raise MapError("bo%d out of range" % bo)
 
-    ws_base = os.path.dirname(os.path.abspath(__file__))
+    ws_base = _pick_staging_parent(outdir)
     with tempfile.TemporaryDirectory(dir=ws_base, prefix=".bxwork_") as tmp_out:
         work = outdir if outdir is not None else tmp_out
         js = run_yosys(files, top, work)
@@ -1038,7 +1074,7 @@ def compile_verilog(
         if outdir is not None:
             with open(os.path.join(outdir, "config.bcfg"), "w") as fh:
                 for addr in sorted(wmap):
-                    fh.write("%04x%08x\n" % (addr, wmap[addr]))
+                    fh.write("%04X%08X\n" % (addr, wmap[addr]))
             with open(os.path.join(outdir, "map.json"), "w") as fh:
                 json.dump({"bomap": bomap, "peer_sel": peer_sel}, fh)
         return wmap
@@ -1078,4 +1114,7 @@ if __name__ == "__main__":
         sys.exit(main())
     except MapError as exc:
         sys.stderr.write("bxmap: DOES NOT FIT: %s\n" % exc)
+        sys.exit(1)
+    except OSError as exc:
+        sys.stderr.write("bxmap: %s\n" % exc)
         sys.exit(1)

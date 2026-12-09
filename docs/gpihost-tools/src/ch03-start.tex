@@ -4,9 +4,9 @@
 \begin{itemize}
 \item \code{python3} on \code{PATH} (a virtual environment is fine). The assembler, the
   packer and the model use only the standard library.
-\item For the mapper: \code{yowasp-yosys} or, if that is missing, \code{yosys} on \code{PATH}
-  (constant \code{bxmap.YOSYS}; without either the mapper stops with ``yosys not found''). The directory that holds \file{bxmap.py} must be writable and must not be under
-  \file{/\allowbreak{}tmp} (Section~\ref{sec:defects}).
+\item For the mapper: \code{yowasp-yosys} or, if that is missing, \code{yosys} on \code{PATH} or beside the running
+  Python interpreter (without either the mapper stops with ``yosys not found''). Temporary Yosys staging directories
+  are created in a writable location outside \file{/\allowbreak{}tmp}, so the package directory may be read-only.
 \item For the tests: \code{pytest} in the same environment.
 \item The fabric description files \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}N16\_K16.json} and \file{N16\_K8.json} in the same
   directory (called \file{arch.json} in this manual). The default (\code{gpmodel.DEFAULT\_ARCH}) is the K=16 file, found

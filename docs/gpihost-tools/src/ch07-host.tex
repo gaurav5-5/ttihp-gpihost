@@ -5,11 +5,14 @@ clock. This chapter describes the frames as \file{gpmodel.py} builds them and as
 (\file{gp\_host\_link.v}, \file{gp\_cfg\_bridge.v}) defines them.
 
 \section{Bit timing}
-One bit lasts N clocks, where N is register \hex{00} (reset value 4; a write of 0 is stored as 1). The host holds
-the frame strobe low for the whole frame and sends each byte least significant bit first. The chip answers on
-data out: each answer byte takes 10 bit slots (a 0, eight data bits LSB first, a 0). One slot after the last answer
-byte the interrupt line is high for one clock (frame completion). \code{gen\_trace} (Chapter~\ref{ch:api}) produces
-the pin events of a frame for a test bench.
+One bit lasts N clocks, where N is register \hex{00} (reset value 4; a write of 0 is stored as 1). Before pulling the
+frame strobe low (including after reset release), the host must hold it high for at least $\max(N, 4)$ clocks. The
+host holds the frame strobe low for the whole frame and sends each byte least significant bit first; raising the
+frame strobe early abandons the frame without an answer, interrupt pulse or status change (words already committed by
+a \code{BLOCK\_LOAD} stay written). The chip answers on data out: each answer byte takes 10 bit slots (a 0, eight
+data bits LSB first, a 0; a divider write is answered at the new divider). One slot after the last answer byte the
+interrupt line is high for one clock (frame completion). \code{gen\_trace} (Chapter~\ref{ch:api}) produces the pin
+events of a frame for a test bench.
 
 \section{Frames}\label{sec:frames}
 \FrameFig{fig:frw}{\code{REG\_WRITE} to register \hex{00} or \hex{01} (3 bytes) and to \hex{02}--\hex{FF} (4 bytes, check byte)}{4}{0,1,2,3}{%
@@ -65,7 +68,7 @@ Addr & Access & Content \\\midrule
 \hex{02} & R/W & Interrupt mask over \code{\{any flag0, any overflow, tx\_empty[2:0], rx\_nonempty[2:0]\}} (reset 0) \\
 \hex{03} & R/W & \code{run\_ctrl[3:0]} = \code{\{bx, E2, E1, E0\}} \\
 \hex{04} & W & Soft-reset request \code{[3:0]} \\
- & R & \code{busy[3:0]} (or restart sequence running); the cycle model returns 0 \\
+ & R & \code{busy[3:0]} (soft-reset restart or SRAM scan sequence running) \\
 \hex{05} & W & RX FIFO pop \code{[2:0]} \\
  & R & \code{\{2'b0, rx\_nonempty[2:0], tx\_full[2:0]\}} \\
 \hex{06} & R & Fabric outputs \code{bo[7:0]} \\

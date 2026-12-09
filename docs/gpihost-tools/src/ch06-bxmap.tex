@@ -78,9 +78,10 @@ reset, with random toggling; it is strong evidence, not a proof.
 \section{Outputs and files}
 \code{compile\_verilog} returns the full fabric image: N cell words, K lane words, 8 output words and
 \code{peer\_sel}, zero where unused. With \code{outdir} it also writes \file{yosys.log}, \file{netlist.json},
-\file{config.bcfg} (lower-case hex lines) and \file{map.json} (\code{bomap}: chosen output per port, and
-\code{peer\_sel}). The command line \code{gpihost.cli bxmap} writes only the word file (upper-case hex). Yosys
-runs in a temporary directory created next to \file{bxmap.py} and removed afterwards.
+\file{config.bcfg} (upper-case hex lines, matching \code{gpihost.cli bxmap}) and \file{map.json} (\code{bomap}:
+chosen output per port, and \code{peer\_sel}). The command line \code{gpihost.cli bxmap} writes only the word file.
+Yosys runs in a temporary staging directory created in a writable location outside \file{/\allowbreak{}tmp} and
+removed afterwards.
 
 \section{Fabric variants: one design on both}
 The design \file{selxor.v} (Chapter~\ref{ch:examples}) maps on both variants with the same pin map. The number of

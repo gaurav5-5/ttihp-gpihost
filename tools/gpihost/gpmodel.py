@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """gpmodel.py: Full-image bitstream packer, host frame builder, and cycle-accurate GPIHost reference oracle.
 
-Implements the configuration words, frames and these 8 host rules:
-  1. Read status (REG_READ 0x05 or BLOCK_READ 0xE50) before BLOCK_READ 0xE40..0xE42 + REG_WRITE 0x05 rx_pop.
+Implements the configuration words, frames and these 10 host rules:
+  1. Read status (REG_READ 0x05 or BLOCK_READ 0xE50) in an earlier frame before BLOCK_READ 0xE40..0xE42 + REG_WRITE 0x05
+     rx_pop (avoids torn multi-byte RX head reads if an engine pushes mid-frame).
   2. REG_WRITE to 0x02..0xFF carries 4th byte chk = ~(addr ^ data) & 0xFF; mismatch returns 0x3C and writes nothing.
   3. Send run_ctrl (0x03), soft_rst (0x04), and rx_pop (0x05) via checked REG_WRITE, never BLOCK_LOAD 0xE21/0xE22.
   4. Sequenced soft_rst on a running block: blk_run low, soft_rst on clock 2, held >= 4 clocks and until busy == 0.
-  5. After stopping an SRAM engine, wait for busy == 0 before restarting.
+  5. After stopping an SRAM engine, wait for busy == 0 before restarting or issuing new configuration writes.
   6. Send one soft_rst (REG_WRITE 0x04) after programming and before first run so lfsr_unit loads c_init & kmask.
   7. Whole 32-bit word writes only; writes to a running block are dropped while still answering 0xA5.
   8. Byte-aligned 0xE50 status layout: byte e (0..2) = {rx_ovf, tx_ovf, rx_cnt[2:0], tx_cnt[2:0]}, byte 3 = {run_ctrl, busy_rb}.
+  9. A write to 0xE21 also overwrites pipe_cfg; pop or flush running streams via REG_WRITE 0x05 or while stopped.
+ 10. Hold HOST_FRM_N high for at least max(N, 4) clocks between frames so the host link marks a clean inter-frame idle.
 """
 import json
 import os
@@ -71,16 +74,23 @@ def block_read_frame(byte_addr, byte_len):
 
 
 def gen_trace(frame, n=4, t0=0):
-    """Generate [(t, frm, din)] pin events for a host frame at bit divider `n` clocks/bit."""
+    """Generate [(t, frm, din)] pin events for a host frame at bit divider `n` clocks/bit.
+
+    The trace starts at t0 with HOST_FRM_N high for max(n, 4) clocks (host rule 10; the same hold-off applies after
+    reset), then FRM_N falls. Returns (events, t): t is the earliest t0 of the next trace, after the chip's answer
+    (10 bit slots per answer byte; a BLOCK_READ answers its data bytes, two CRC bytes and A5). The chip takes no frame
+    start while it still sends an answer. FRM_N rises one clock before the last event.
+    """
     if n < 1:
         raise ValueError("divider must be >= 1")
     bits = []
     for byte in frame:
         for i in range(8):
             bits.append((byte >> i) & 1)
-    ev = [(t0, 0, 0)]
+    t_fall = t0 + max(n, 4)
+    ev = [(t0, 1, 0), (t_fall, 0, 0)]
     frm, din = 0, 0
-    t = t0 + n
+    t = t_fall + n
     for b in bits:
         if b != din:
             ev.append((t, frm, b))
@@ -88,7 +98,13 @@ def gen_trace(frame, n=4, t0=0):
         t += n
     ev.append((t, 1, din))
     ev.append((t + 1, 1, 0))
-    return ev, t
+    nbytes = 1
+    n_ans = n
+    if len(frame) == 7 and frame[0] == OP_BREAD:
+        nbytes = (frame[3] | (frame[4] << 8)) + 3
+    elif len(frame) == 3 and frame[0] == OP_WRITE and frame[1] == 0x00:
+        n_ans = max(1, frame[2])    # a divider write is answered at the new divider
+    return ev, t + n_ans * (10 * nbytes + 2)
 
 
 def decode_e50_status(word32):
@@ -167,7 +183,28 @@ def pack_bitstream(
     """
     frames = []
     active = 0
+    if isinstance(run_mask, str):
+        run_mask = int(run_mask, 0)
     blocks = [(0, 0x000, e0), (1, 0x400, e1), (2, 0x800, e2)]
+    all_raw = {}
+    for idx, _bw, wm in blocks:
+        if wm is not None:
+            for a, v in wm.items():
+                if 0x300 <= a <= 0x3FF:
+                    w = a - 0x300
+                    val = v & 0xFFFFFFFF
+                    if w in all_raw and all_raw[w][1] != val:
+                        raise ValueError(
+                            "raw SRAM word %d is written by E%d (0x%08X) and by E%d (0x%08X): the engines share one macro"
+                            % (w, all_raw[w][0], all_raw[w][1], idx, val)
+                        )
+                    all_raw[w] = (idx, val)
+    if e0 is not None and any(0 <= w < 64 for w in all_raw):
+        raise ValueError("raw SRAM lookup words 0..63 (base=0) overlap E0 slot table")
+    if e1 is not None and any(64 <= w < 128 for w in all_raw):
+        raise ValueError("raw SRAM lookup words 64..127 (base=1) overlap E1 slot table")
+    if (e0 is not None or e1 is not None) and any(192 <= w < 224 for w in all_raw):
+        raise ValueError("raw SRAM lookup words 192..223 overlap E0/E1 packed next pointers")
     # 1. Raw A6 lookup words first (offsets 0x300..0x3FF)
     for idx, base_w, wmap in blocks:
         if wmap is not None:
@@ -213,6 +250,110 @@ def pack_bitstream(
     return frames
 
 
+class _SlotScan:
+    """Control state of the ce_slotsram job sequencer of one SRAM engine (E0, E1): what makes its busy bit 1 and what
+    it asks of the shared macro port. The table words themselves are read straight from the tables, so a job moves no data.
+
+    A job is two macro reads and takes 5 clocks with a free port (idle, request lo, capture lo, request hi, capture hi).
+    A slot or row write, or the run bit falling, restarts the scan: the current slot word, its prefetch word and the 16
+    row targets (18 jobs, 90 clocks). Every slot change of a running engine asks for one prefetch job.
+    A host frame takes no model clocks: a write or a stop is seen at the next step().
+    """
+
+    IDLE, RLO, WLO, RHI, WHI = range(5)
+    J_CUR, J_NXT, J_ROW = range(3)
+
+    def __init__(self):
+        self.st = self.IDLE
+        self.jt = self.J_CUR
+        self.jr = 0
+        self.pfp = 0
+        self.scn = 0
+        self.wpend = 0
+        self.stale = 0
+        self.sp = 0
+        self.wr_req = 0        # a slot or raw word was written since the last clock (wr_lo, wr_hi, wr_raw)
+        self.restart_req = 0   # a slot or row was written, or the run bit fell, since the last clock (restart)
+
+    def busy(self):
+        return bool(self.scn or self.pfp or self.wpend or self.st != self.IDLE or self.wr_req or self.restart_req)
+
+    def requests(self, lk_act):
+        """(rq_hi, rq_lo) to ce_sramarb in this clock; lk_act is the engine's lookup request (c_run && lk_rq && !wpend)."""
+        reqing = self.st in (self.RLO, self.RHI)
+        rq_hi = bool(self.wpend or lk_act or (reqing and self.jt == self.J_NXT))
+        rq_lo = bool((not self.wpend) and (not lk_act) and reqing and self.jt != self.J_NXT)
+        return rq_hi, rq_lo
+
+    def edge(self, sch, gnt, lk_act):
+        """One clock edge. sch: the core changes slot (rhit or etrans); gnt: the port grant of this clock."""
+        idle = self.st == self.IDLE
+        reqing = self.st in (self.RLO, self.RHI)
+        cap_hi = self.st == self.WHI
+        job_gnt = bool(gnt and (not self.wpend) and reqing and (not lk_act))
+        wr_gnt = bool(gnt and self.wpend)
+        start_ok = idle and not self.wpend
+        cur_done = cap_hi and self.jt == self.J_CUR
+        row_done = cap_hi and self.jt == self.J_ROW
+
+        st, jt, jr = self.st, self.jt, self.jr
+        pfp, scn, wpend, stale, sp = self.pfp, self.scn, self.wpend, self.stale, self.sp
+
+        if self.wr_req:
+            wpend = 1
+        elif wr_gnt:
+            wpend = 0
+
+        if self.restart_req:
+            scn = 1
+            sp = 0
+            stale = 1
+        else:
+            if start_ok and (self.pfp or self.scn):
+                stale = 0
+            if not self.stale:
+                if cur_done:
+                    sp = 1
+                if row_done:
+                    if self.jr == 15:
+                        scn = 0
+                    else:
+                        sp = self.sp + 1
+
+        if sch or cur_done:
+            pfp = 1
+        elif start_ok and self.pfp:
+            pfp = 0
+
+        if self.st == self.IDLE:
+            if start_ok:
+                if self.pfp:
+                    jt = self.J_NXT
+                    st = self.RLO
+                elif self.scn:
+                    st = self.RLO
+                    if self.sp == 0:
+                        jt = self.J_CUR
+                    else:
+                        jt = self.J_ROW
+                        jr = (self.sp - 1) & 0xF
+        elif self.st == self.RLO:
+            if job_gnt:
+                st = self.WLO
+        elif self.st == self.WLO:
+            st = self.RHI
+        elif self.st == self.RHI:
+            if job_gnt:
+                st = self.WHI
+        else:
+            st = self.IDLE
+
+        self.st, self.jt, self.jr = st, jt, jr
+        self.pfp, self.scn, self.wpend, self.stale, self.sp = pfp, scn, wpend, stale, sp
+        self.wr_req = 0
+        self.restart_req = 0
+
+
 class _EngineSim:
     """Cycle-accurate behavioral model of ce_core (+ local/SRAM slot backing)."""
 
@@ -227,6 +368,9 @@ class _EngineSim:
         self.rows = [0] * 16
         self.cells = [0] * 6
         self.regs = {a: 0 for a in list(range(0x240, 0x24C)) + [0x24D]}
+        self.scan = None
+        if sram is not None:
+            self.scan = _SlotScan()
         self.reset_runtime(hard=True)
 
     def reset_runtime(self, hard=False):
@@ -250,6 +394,11 @@ class _EngineSim:
         self.rl_state = 0
         self.rl_count = 0
         self.rl_last = 0
+        self.tlu_lane = 0
+        self.lk_rq = 0
+        self.lk_a = 0
+        self.lk_wt = 0
+        self.lk_word = 0
         if hard:
             self.sp = 0
             self.lfsr = 0
@@ -264,6 +413,8 @@ class _EngineSim:
             self.slot_lo[addr] = word & 0xFFFFFFFF
             if self.sram is not None:
                 self.sram[(self.eid << 6) | addr] = word & 0xFFFFFFFF
+                self.scan.wr_req = 1
+                self.scan.restart_req = 1
         elif 0x100 <= addr < 0x100 + nslots:
             idx = addr - 0x100
             val = word & (nslots - 1)
@@ -272,18 +423,23 @@ class _EngineSim:
                 sw = 0xC0 | (self.eid << 4) | (idx >> 2)
                 sh = (idx & 3) * 6
                 self.sram[sw] = (self.sram[sw] & ~(0x3F << sh)) | ((val & 0x3F) << sh)
+                self.scan.wr_req = 1
+                self.scan.restart_req = 1
         elif 0x200 <= addr < 0x218:
             self.chars[addr - 0x200] = word & 0xFFF
         elif 0x220 <= addr < 0x228:
             self.tsets[addr - 0x220] = word & 0x03FFFFFF
         elif 0x230 <= addr < 0x240:
             self.rows[addr - 0x230] = word & 0xFFFFFFFF
+            if self.scan is not None:
+                self.scan.restart_req = 1
         elif addr in self.regs:
             self.regs[addr] = word & 0xFFFFFFFF
         elif 0x250 <= addr < 0x256:
             self.cells[addr - 0x250] = word & 0xFFFFFFFF
         elif self.sram is not None and 0x300 <= addr <= 0x3FF:
             self.sram[addr - 0x300] = word & 0xFFFFFFFF
+            self.scan.wr_req = 1
 
     def _lfsr_residue_eq(self):
         w = self.regs[0x249] & 0x3F
@@ -480,7 +636,7 @@ class _EngineSim:
             "c_ones": c_ones,
         }
 
-    def commit_edge(self, s4, c_run, soft_rst, tx_word, comb):
+    def commit_edge(self, s4, c_run, soft_rst, tx_word, comb, lk_gnt=0):
         self.sp = s4 & 0xF
         if soft_rst:
             self.reset_runtime(hard=False)
@@ -548,6 +704,7 @@ class _EngineSim:
         elif comb["cmp_bad"]:
             self.fail_q = 1
 
+        prev_rx_sr = self.rx_sr
         rx_shift = int(bool(comb["smp_any"] and not comb["stuff_remove"]))
         if rx_shift:
             if comb["c_msb"]:
@@ -557,11 +714,8 @@ class _EngineSim:
 
         if act_pull:
             self.tx_sr = tx_word & 0xFFFFFFFF
-        elif act_tlu:
-            tlu_rx = (self.rx_sr & 0xFF) if comb["c_msb"] else ((self.rx_sr >> 24) & 0xFF)
-            base = self.regs[0x24D] & 0x3
-            mword = self.sram[(base << 6) | (tlu_rx >> 2)]
-            byte = (mword >> (8 * (tlu_rx & 3))) & 0xFF
+        elif self.lk_wt and self.sram is not None:
+            byte = (self.lk_word >> (8 * self.tlu_lane)) & 0xFF
             self.tx_sr = (byte << 24) if comb["c_msb"] else byte
         elif comb["tx_adv"]:
             if comb["c_msb"]:
@@ -569,29 +723,51 @@ class _EngineSim:
             else:
                 self.tx_sr = (self.tx_sr >> 1) & 0xFFFFFFFF
 
+        if self.sram is not None:
+            if not c_run:
+                self.lk_rq = 0
+                self.lk_wt = 0
+            else:
+                if lk_gnt:
+                    self.lk_word = self.sram[self.lk_a] & 0xFFFFFFFF
+                    self.lk_wt = 1
+                else:
+                    self.lk_wt = 0
+                if act_tlu:
+                    tlu_rx = (prev_rx_sr & 0xFF) if comb["c_msb"] else ((prev_rx_sr >> 24) & 0xFF)
+                    base = self.regs[0x24D] & 0x3
+                    self.tlu_lane = tlu_rx & 3
+                    self.lk_a = ((base << 6) | (tlu_rx >> 2)) & 0xFF
+                    self.lk_rq = 1
+                elif lk_gnt:
+                    self.lk_rq = 0
+
         if act_clr:
             self.bcnt = 0
             self.nrzi_prev = 0
+            self.rl_state = 0
+            self.rl_count = 0
+            self.rl_last = 0
         else:
             if rx_shift:
                 self.bcnt = (self.bcnt + 1) & 0x3F
             if comb["smp_any"]:
                 self.nrzi_prev = comb["smp_bit"]
 
-        # runlen_unit remove mode
-        if comb["smp_any"]:
-            if comb["stuff_remove"]:
-                self.rl_last = comb["bit_x"]
-                self.rl_count = 0 if comb["c_ones"] else 1
-            elif comb["err_flag"]:
-                self.rl_count = min(15, self.rl_count + 1)
-            else:
-                if comb["c_ones"]:
-                    self.rl_count = min(15, self.rl_count + 1) if comb["bit_x"] else 0
+            # runlen_unit remove mode
+            if comb["smp_any"]:
+                if comb["stuff_remove"]:
+                    self.rl_last = comb["bit_x"]
+                    self.rl_count = 0 if comb["c_ones"] else 1
+                elif comb["err_flag"]:
+                    self.rl_count = min(15, self.rl_count + 1)
                 else:
-                    same = self.rl_count != 0 and (comb["bit_x"] == self.rl_last)
-                    self.rl_count = min(15, self.rl_count + 1) if same else 1
-                self.rl_last = comb["bit_x"]
+                    if comb["c_ones"]:
+                        self.rl_count = min(15, self.rl_count + 1) if comb["bit_x"] else 0
+                    else:
+                        same = self.rl_count != 0 and (comb["bit_x"] == self.rl_last)
+                        self.rl_count = min(15, self.rl_count + 1) if same else 1
+                    self.rl_last = comb["bit_x"]
 
         # lfsr_unit
         w = self.regs[0x249] & 0x3F
@@ -614,11 +790,16 @@ class _EngineSim:
 class GPIHostOracle:
     """Cycle-accurate Python reference oracle of GPIHost (shell + 2+1 engines + bx_block + FIFOs + pinmat)."""
 
-    def __init__(self, arch_path=DEFAULT_ARCH, fd=4, fast_pad=1):
+    def __init__(self, arch_path=DEFAULT_ARCH, fd=4, fast_pad=1, n_sram=2):
+        if n_sram not in (1, 2):
+            raise ValueError("n_sram must be 1 or 2 (got %r)" % (n_sram,))
         with open(arch_path) as fh:
             self.arch = json.load(fh)
         self.fd = fd
         self.fast_pad = fast_pad
+        self.n_sram = n_sram
+        self._sram_eng = (0,) if n_sram == 1 else (0, 1)
+        self._active_eng = (0, 2) if n_sram == 1 else (0, 1, 2)
         self.sram = [0] * 256
         self.engines = [
             _EngineSim(0, 6, self.sram),
@@ -632,6 +813,8 @@ class GPIHostOracle:
         self.last_ok = 0
         self.crc_err = 0
         self.run_ctrl = 0
+        self.sr_cnt = [0, 0, 0, 0]      # bridge restart sequencer countdown (SR_MIN = 4 clocks on running soft_rst)
+        self.stage = [0, 0, 0]          # gp_cfg_bridge lanes 0..2 of the word being written (kept across frames)
         self.cfg_filt_bypass = 0x3FFF
         self.pipe_cfg = 0
         # Pin matrix state
@@ -658,6 +841,35 @@ class GPIHostOracle:
         self.tx_ovf = [0, 0, 0]
         self.rx_ovf = [0, 0, 0]
 
+    def _blk_run(self, b):
+        if ((self.run_ctrl >> b) & 1) and self.sr_cnt[b] == 0:
+            return 1
+        return 0
+
+    def _sram_busy(self, e):
+        """busy of ce_slotsram of E0 or E1: the job sequencer, or a table lookup in flight."""
+        if e not in self._sram_eng:
+            return False
+        eng = self.engines[e]
+        return bool(eng.scan.busy() or eng.lk_rq or eng.lk_wt)
+
+    def _busy_mask(self):
+        m = 0
+        for b in range(4):
+            bsy = self.sr_cnt[b] > 0
+            if b in self._sram_eng:
+                bsy = bsy or self._sram_busy(b)
+            if bsy:
+                m |= 1 << b
+        return m
+
+    def _set_run_ctrl(self, new_mask):
+        old_blk = [self._blk_run(b) for b in range(4)]
+        self.run_ctrl = new_mask & 0xF
+        for e in self._sram_eng:
+            if old_blk[e] and not self._blk_run(e):
+                self.engines[e].scan.restart_req = 1
+
     def _pi(self):
         return (self.cfg_filt_bypass & self.s2) | ((~self.cfg_filt_bypass & 0x3FFF) & self.filt)
 
@@ -668,10 +880,10 @@ class GPIHostOracle:
             off = wa & 0x3FF
             if off == 0x24C:
                 if word & 1:
-                    self.run_ctrl |= 1 << e
+                    self._set_run_ctrl(self.run_ctrl | (1 << e))
                 else:
-                    self.run_ctrl &= ~(1 << e)
-            elif not ((self.run_ctrl >> e) & 1):
+                    self._set_run_ctrl(self.run_ctrl & ~(1 << e))
+            elif not ((self.run_ctrl >> e) & 1) and e in self._active_eng:
                 self.engines[e].write_cfg(off, word)
         elif 0xC00 <= wa < 0xE00:
             if not ((self.run_ctrl >> 3) & 1):
@@ -696,7 +908,7 @@ class GPIHostOracle:
             self._apply_rx_pop((word >> 12) & 7)
             self._apply_soft_rst(word & 0xF)
         elif wa == 0xE22:
-            self.run_ctrl = word & 0xF
+            self._set_run_ctrl(word & 0xF)
         elif 0xE30 <= wa <= 0xE32:
             d = wa - 0xE30
             if ((self.pipe_cfg >> (2 * d)) & 3) != 0:
@@ -720,19 +932,36 @@ class GPIHostOracle:
                 self.rx_fifos[e].popleft()
 
     def _apply_soft_rst(self, mask):
+        # gp_cfg_bridge takes no request for a block that is in its restart sequence (sr_cnt != 0)
+        for b in range(4):
+            if self.sr_cnt[b] != 0:
+                mask &= ~(1 << b)
         for e in range(3):
             if (mask >> e) & 1:
-                self.engines[e].reset_runtime(hard=False)
+                was_running = self._blk_run(e)
+                if e in self._active_eng:
+                    self.engines[e].reset_runtime(hard=False)
+                if ((self.run_ctrl >> e) & 1) != 0:
+                    self.sr_cnt[e] = 4
+                    if was_running and e in self._sram_eng:
+                        self.engines[e].scan.restart_req = 1
         if (mask >> 3) & 1:
             self.bx.q = [0] * self.bx.N
             self.bx.prev = [0] * self.arch["nedge"]
+            if ((self.run_ctrl >> 3) & 1) != 0:
+                self.sr_cnt[3] = 4
+        for e in range(3):
+            if (mask >> e) & 1:
+                self.match2_q[e] = 0
+                self.tx_pull_q[e] = 0
+                self.rx_push_q[e] = 0
 
     def _read_word(self, wa):
         if 0xE40 <= wa <= 0xE42:
             e = wa - 0xE40
             return self.rx_fifos[e][0] if self.rx_fifos[e] else 0
         if wa == 0xE50:
-            w = ((self.run_ctrl & 0xF) << 28)
+            w = ((self.run_ctrl & 0xF) << 28) | ((self._busy_mask() & 0xF) << 24)
             for e in range(3):
                 b = (
                     (self.rx_ovf[e] << 7)
@@ -743,7 +972,7 @@ class GPIHostOracle:
                 w |= b << (8 * e)
             return w
         if wa == 0xE51:
-            bo = self.bx.bo_val((self.run_ctrl >> 3) & 1)
+            bo = self.bx.bo_val(self._blk_run(3))
             return ((self._pi() & 0x3FFF) << 16) | bo
         if 0xE52 <= wa <= 0xE54:
             eng = self.engines[wa - 0xE52]
@@ -753,14 +982,18 @@ class GPIHostOracle:
         return 0
 
     def apply_host_frame(self, frame):
-        """Apply a complete host frame transactionally and return the chip's response byte(s)."""
+        """Apply a complete host frame transactionally and return the chip's response byte(s).
+
+        A frame that ends (HOST_FRM_N high) before its last byte is abandoned by the host link: no answer (b""), no
+        change of last_ok / crc_err, no write from the missing bytes. BLOCK_LOAD bytes that did arrive stay written.
+        """
         frame = bytes(frame)
         if not frame:
-            return bytes([RESP_BAD])
+            return b""
         op = frame[0]
         if op == OP_WRITE:
             if len(frame) < 3:
-                return bytes([RESP_BAD])
+                return b""
             addr, data = frame[1], frame[2]
             if addr <= 0x01:
                 if addr == 0x00:
@@ -768,8 +1001,7 @@ class GPIHostOracle:
                 self.last_ok, self.crc_err = 1, 0
                 return bytes([RESP_OK])
             if len(frame) < 4:
-                self.crc_err, self.last_ok = 1, 0
-                return bytes([RESP_CRC])
+                return b""
             chk = frame[3]
             if chk != ((~(addr ^ data)) & 0xFF):
                 self.crc_err, self.last_ok = 1, 0
@@ -777,7 +1009,7 @@ class GPIHostOracle:
             if addr == 0x02:
                 self.irq_mask = data
             elif addr == 0x03:
-                self.run_ctrl = data & 0xF
+                self._set_run_ctrl(data & 0xF)
             elif addr == 0x04:
                 self._apply_soft_rst(data & 0xF)
             elif addr == 0x05:
@@ -786,6 +1018,8 @@ class GPIHostOracle:
             return bytes([RESP_OK])
 
         if op == OP_READ:
+            if len(frame) < 2:
+                return b""
             addr = frame[1]
             if addr == 0x00:
                 v = self.div_reg
@@ -796,13 +1030,13 @@ class GPIHostOracle:
             elif addr == 0x03:
                 v = self.run_ctrl & 0xF
             elif addr == 0x04:
-                v = 0
+                v = self._busy_mask()
             elif addr == 0x05:
                 rx_ne = sum((1 if self.rx_fifos[e] else 0) << e for e in range(3))
                 tx_fl = sum((1 if len(self.tx_fifos[e]) >= self.fd else 0) << e for e in range(3))
                 v = (rx_ne << 3) | tx_fl
             elif addr == 0x06:
-                v = self.bx.bo_val((self.run_ctrl >> 3) & 1)
+                v = self.bx.bo_val(self._blk_run(3))
             elif addr == 0x07:
                 tov = sum(self.tx_ovf[e] << e for e in range(3))
                 rov = sum(self.rx_ovf[e] << e for e in range(3))
@@ -813,13 +1047,13 @@ class GPIHostOracle:
             return bytes([v & 0xFF])
 
         if op == OP_LOAD:
-            if len(frame) < 7:
-                return bytes([RESP_BAD])
+            if len(frame) < 5:
+                return b""
             addr = frame[1] | (frame[2] << 8)
             ln = frame[3] | (frame[4] << 8)
             payload = frame[5 : 5 + ln]
-            # the host link streams bytes into bridge before CRC check
-            stage = [0, 0, 0]
+            # the host link streams bytes into bridge before CRC check; the bridge keeps lanes 0..2 across frames
+            stage = self.stage
             for k, b in enumerate(payload):
                 ma = (addr + k) & 0xFFFF
                 if (ma >> 14) == 0:
@@ -829,14 +1063,18 @@ class GPIHostOracle:
                     else:
                         word = stage[0] | (stage[1] << 8) | (stage[2] << 16) | (b << 24)
                         self._write_word((ma >> 2) & 0xFFF, word)
-            if crc16_ccitt_false(frame) == 0:
+            if len(frame) < 5 + ln + 2:
+                return b""
+            if crc16_ccitt_false(frame[: 5 + ln + 2]) == 0:
                 self.last_ok, self.crc_err = 1, 0
                 return bytes([RESP_OK])
             self.crc_err, self.last_ok = 1, 0
             return bytes([RESP_CRC])
 
         if op == OP_BREAD:
-            if len(frame) != 7 or crc16_ccitt_false(frame) != 0:
+            if len(frame) < 7:
+                return b""
+            if crc16_ccitt_false(frame[:7]) != 0:
                 self.crc_err, self.last_ok = 1, 0
                 return bytes([RESP_CRC])
             addr = frame[1] | (frame[2] << 8)
@@ -859,7 +1097,7 @@ class GPIHostOracle:
     def step(self, ui_in6=0, uio_in=0):
         """Advance chip by 1 system clock and return uo_out[5:0] AFTER the clock edge."""
         pi = self._pi()
-        bx_run = (self.run_ctrl >> 3) & 1
+        bx_run = self._blk_run(3)
         bo = self.bx.bo_val(bx_run)
         peer_sel = self.bx.peer
 
@@ -891,7 +1129,10 @@ class GPIHostOracle:
         # Evaluate engines combinationally
         combs = []
         for e in range(3):
-            c_run = (self.run_ctrl >> e) & 1
+            if e not in self._active_eng:
+                combs.append({"pout_d": 0, "poe_d": 0, "rhit": 0, "ract": 0, "etrans": 0, "match2": 0})
+                continue
+            c_run = self._blk_run(e)
             frdy = 1 if self.tx_fifos[e] else 0
             combs.append(self.engines[e].eval_comb(e_s[e], c_run, 0, frdy, peer_in[e]))
 
@@ -944,11 +1185,42 @@ class GPIHostOracle:
         pi_bits = [(pi >> i) & 1 for i in range(14)]
         self.bx.step(pi_bits, eng_bits, run=bx_run, soft_rst=0)
 
+        # Shared SRAM port (ce_sramarb): class hi (host write, lookup, prefetch read) beats class lo (scan read);
+        # inside a class E0 beats E1. A lookup is granted only when its engine gets the port.
+        lk_gnts = [0, 0, 0]
+        lk_act = [0, 0]
+        port_gnt = [0, 0]
+        busy_pre = [self._sram_busy(0), self._sram_busy(1)]
+        rq_hi = [False, False]
+        rq_lo = [False, False]
+        for e in self._sram_eng:
+            scan = self.engines[e].scan
+            if self._blk_run(e) and self.engines[e].lk_rq and not scan.wpend:
+                lk_act[e] = 1
+            rq_hi[e], rq_lo[e] = scan.requests(lk_act[e])
+        if rq_hi[0]:
+            port_gnt[0] = 1
+        elif rq_hi[1]:
+            port_gnt[1] = 1
+        elif rq_lo[0]:
+            port_gnt[0] = 1
+        elif rq_lo[1]:
+            port_gnt[1] = 1
+        for e in self._sram_eng:
+            if lk_act[e] and port_gnt[e]:
+                lk_gnts[e] = 1
+
         # Commit FIFO pushes/pops & engine edges
         pushes = []
         tx_words = [self.tx_fifos[e][0] if self.tx_fifos[e] else 0 for e in range(3)]
         for e in range(3):
-            c_run = (self.run_ctrl >> e) & 1
+            if e not in self._active_eng:
+                pushes.append((0, 0))
+                self.match2_q[e] = 0
+                self.tx_pull_q[e] = 0
+                self.rx_push_q[e] = 0
+                continue
+            c_run = self._blk_run(e)
             pull = int(bool(combs[e]["rhit"] and combs[e]["ract"] == 2))
             push = int(bool(combs[e]["rhit"] and combs[e]["ract"] == 1))
             pushes.append((push, self.engines[e].rx_sr))
@@ -957,7 +1229,21 @@ class GPIHostOracle:
             self.rx_push_q[e] = push
             if pull and self.tx_fifos[e]:
                 self.tx_fifos[e].popleft()
-            self.engines[e].commit_edge(e_s[e], c_run, 0, tx_words[e], combs[e])
+            self.engines[e].commit_edge(e_s[e], c_run, 0, tx_words[e], combs[e], lk_gnt=lk_gnts[e])
+            if e in self._sram_eng:
+                sch = bool(combs[e]["rhit"] or combs[e]["etrans"])
+                self.engines[e].scan.edge(sch, port_gnt[e], lk_act[e])
+
+        # Advance bridge restart sequencer: the release looks at busy as it was before this clock edge
+        for b in range(4):
+            if self.sr_cnt[b] > 1:
+                self.sr_cnt[b] -= 1
+            elif self.sr_cnt[b] == 1:
+                sram_bsy = False
+                if b in (0, 1):
+                    sram_bsy = busy_pre[b]
+                if not sram_bsy:
+                    self.sr_cnt[b] = 0
 
         # Spec 5.6.1: rx_push always fills own RX FIFO, and any piped destination TX FIFO
         for e in range(3):

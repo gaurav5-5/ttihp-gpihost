@@ -19,12 +19,11 @@ the remedy is to correct that operand (ranges in Chapter~\ref{ch:asm}).
 
 \begin{commentary}
 Messages for unknown names do not say what kind of name was unknown (\code{line 1: KeyError 'Q'}), and errors in
-\code{slot} and \code{row} statements drop the \code{KeyError} word. A syntax error in a cell expression escapes
-as a Python \code{SyntaxError} without a line number. Search the source for the quoted name.
+\code{slot} and \code{row} statements drop the \code{KeyError} word. Search the source for the quoted name.
 \end{commentary}
 
 \section{Command-line behaviour on errors}
-The stand-alone script catches \code{AsmError}; the \code{gpihost.cli} command does not:
+Both the stand-alone scripts and \code{gpihost.cli} catch tool and file errors and print a single-line diagnostic:
 \Listing{cli_err.txt}{generated: the same error through both entry points}
 
 \section{LUT mapper}
@@ -52,5 +51,5 @@ or simplify the design. The stand-alone script refuses an existing output direct
 \Rows{model_diag.tex}
 \bottomrule
 \end{longtable}
-\code{pack\_bitstream} and \code{GPIHostOracle} raise no diagnostics of their own; invalid input raises ordinary
-Python exceptions (for example a \code{TypeError} for a string \code{run\_mask}).
+\code{pack\_bitstream} raises \code{ValueError} when raw SRAM offsets \hex{300}--\hex{37F} overlap E0/E1 slot low
+words or when a numeric string cannot be parsed.
