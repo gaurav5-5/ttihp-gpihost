@@ -39,7 +39,7 @@ The full log goes to `out/run_all.log`. One scenario alone: `python3 tools/verif
 | `manchester_rx_1m` | E0, 50 MHz | Manchester receive at 1 Mbit/s, each edge classified by the time since the last accepted edge | `models/manchester.py` |
 | `manchester_rx_10m_e2_40mhz` | E2, 40 MHz | Manchester receive at 10 Mbit/s on the latch-slot engine (one slot per clock) | `models/manchester.py` |
 | `manchester_rx_10m_e2_60mhz` | E2, 60 MHz | the same program at 60 MHz | `models/manchester.py` |
-| `concurrent` | E0, E1, E2, bx_block, 50 MHz | at the same time: UART receive on E0, the SPI target with table lookups on E1 (E0 and E1 share the SRAM macro), 10 Mbit/s Manchester receive on E2, and a CRC-8 over the MISO bits in the bx_block | each part by its own checker; the CRC by a separate bitwise CRC-8 |
+| `concurrent` | E0, E2, bx_block, 50 MHz | the three blocks of the chip at the same time: the SPI target with table lookups on E0, 10 Mbit/s Manchester receive on E2 (its frame falls inside the first SPI frame), and a CRC-8 over the MISO bits in the bx_block | each part by its own checker; the CRC by a separate bitwise CRC-8 |
 | `bridge_uart_to_spi` | E0, E2, 50 MHz | UART frames received by E0 go through `pipe_cfg` into the E2 TX FIFO and leave on SPI, with no host action during the run | `models/uart.py` on the input, `models/spi.py` on the output |
 | `mil1553_rx` | E0, 50 MHz | MIL-STD-1553B word receive at 1 Mbit/s from the two receiver outputs of a bus transceiver: sync found by its length, word type from the sync polarity, 16 data bits, odd parity checked in the chip (a word with wrong parity is not pushed and pulses an error output); words with no gap and the 4 us minimum gap between messages | `models/mil1553.py` decodes the stimulus; the expected pushes and the two outputs follow from its word list |
 | `manchester_tx_10m_e0_40mhz` | E0, 40 MHz | Manchester transmit at 10 Mbit/s (IEEE 802.3 coding) on a differential pair from an SRAM engine: a 64-bit burst the host wrote already coded (one TX bit per half bit time), sent with no gap between TX words, then the start-of-idle signal | `models/manchester.py` on TD+; both outputs against the ideal waveform on every clock |
@@ -77,7 +77,7 @@ low-speed receive, USB bus turnaround, 10BASE-T link pulses, LIN auto-baud.
 
 ## Model and RTL: one known timing difference
 
-**Table lookup latency.** When an E0 or E1 program looks up a byte in the SRAM table (the `do=lookup` action), the
+**Table lookup latency.** When an E0 program looks up a byte in the SRAM table (the `do=lookup` action), the
 Python model puts the byte into the TX shift register in the same clock. The RTL puts it there 2 clocks after the
 SRAM arbiter grants the read. So a program that drives the first reply bit soon after the lookup can get a stale bit
 from the RTL, followed by the whole reply one bit late. `spi_target_lookup` runs SCK at 250 ns (12.5 clocks per SCK
@@ -91,7 +91,7 @@ python3 tools/verify/protocols/tests/probe_lookup_latency.py 120
 With SCK at 120 ns (the SCK fall comes 3 clocks after the lookup at the SCK rise) the first difference is at clock
 208: MISO is 1 in the model (reply bit 7) and 0 in the RTL. The probe prints the differing clocks; it is not a
 pass/fail check and is not part of `run_all.sh`. The RTL is the reference. Until the model is changed, leave at least 4 clocks between a lookup and the next data action
-on E0 or E1 (a margin read from this run, not a measured bound). The 2-clock figure comes from reading
+on E0 (a margin read from this run, not a measured bound). The 2-clock figure comes from reading
 `src/ce_slotsram.v` and `src/ce_core.v`, not from a probe of internal nets. At SCK 80 ns the two agree; that case is
 not explained.
 
@@ -116,6 +116,9 @@ with `window=e1e2` first fires on an edge `e1 + 2` clocks after the edge that re
   60 MHz); at 50 MHz a half bit time is 2.5 clocks. The 300 ns start-of-idle length is a value inside the 250 to
   450 ns the check accepts; that range was not read from the IEEE 802.3 text. Link pulses are not sent.
 
+- The harness builds what the chip builds: one SRAM engine (E0), E2 and the bx_block. A scenario that gives a
+  program to E1 is refused. `core_harness.v` has a parameter `N_SRAM`; with 2 it also builds E1, which no scenario
+  uses and the chip does not have.
 - The RTL run uses `tb/core_harness.v`, not the chip top `src/project.v`: the serial host link is not in the loop,
   and the top also clears the registered eng-bus pulse bits on a soft reset, which the harness does not. A pin-level
   replay of the vectors on the chip top is not part of this suite.

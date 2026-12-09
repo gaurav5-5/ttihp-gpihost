@@ -204,51 +204,46 @@ def manchester_rx_10m_e2_60mhz():
 
 
 def concurrent():
-    """Concurrent: E0 UART receiver + E1 SPI target with the table lookup + E2 10 Mbit/s Manchester receiver + the
-    bx_block running lut/crc8_glue.v, all at the same time on separate pins at 50 MHz."""
-    baud = 115200
-    frames = [0x1A5, 0x03C, 0x0C3, 0x100, 0x1FF]
-    ev = uart_model.gen_uart([(v & 0xFF, bool(v >> 8)) for v in frames], data_bits=9, baud=baud, idle_ns=20000)
-    uart_ev = golden.ev_from_uart_model(ev)
+    """Concurrent: E0 SPI target with the table lookup + E2 10 Mbit/s Manchester receiver + the bx_block running
+    lut/crc8_glue.v, all at the same time on separate pins at 50 MHz. These are the three blocks of the chip."""
     cmds = [0x3C, 0xC2, 0x00, 0xFF]
     reply = [((c * 37) + 11) & 0xFF for c in range(256)]
-    spi = golden.spi_stim(cmds, 250, t0=60000)                 # inside the first UART frames
+    spi = golden.spi_stim(cmds, 250, t0=40000)
     m_bits = (b"\xaa", 0xAB, b"\x5a\x96")
-    man = golden.manchester_stim(10_000_000, m_bits[0], m_bits[1], m_bits[2], t0=Fraction(45000))
-    t_last = max(t for t, _v in uart_ev)
-    nclk = int((t_last + 11 * Fraction(10**9, baud) + 20000) / T50)
+    man = golden.manchester_stim(10_000_000, m_bits[0], m_bits[1], m_bits[2], t0=Fraction(41000))   # inside SPI frame 1
+    t_last = max([t for p in spi.values() for (t, _v) in p] + [t for (t, _v) in man])
+    nclk = int((t_last + 3000) / T50)
     sc = Scenario(
-        name="concurrent", title="Concurrent: E0 UART 9-bit + E1 SPI (lookup) + E2 Manchester 10 Mbit/s + bx CRC-8",
+        name="concurrent", title="Concurrent: E0 SPI (lookup) + E2 Manchester 10 Mbit/s + bx CRC-8",
         clk_ns=T50, nclk=nclk,
-        engines={0: "programs/uart9_rx.pdl", 1: "programs/spi_target_lookup.pdl", 2: "programs/manchester_rx_10m_e2.pdl"},
-        in_sel={0: ["P8", "0", "0", "0"], 1: ["P9", "P2", "P11", "0"], 2: ["P12", "0", "0", "0"]},
-        uio={"P0": {"src": "E1.3", "oe": "eng"}, "P3": {"src": "BO6", "oe": "on"}, "P4": {"src": "BO7", "oe": "on"}},
+        engines={0: "programs/spi_target_lookup.pdl", 2: "programs/manchester_rx_10m_e2.pdl"},
+        in_sel={0: ["P9", "P2", "P11", "0"], 2: ["P12", "0", "0", "0"]},
+        uio={"P0": {"src": "E0.3", "oe": "eng"}, "P3": {"src": "BO6", "oe": "on"}, "P4": {"src": "BO7", "oe": "on"}},
         uo={"U%d" % i: "BO%d" % i for i in range(6)},
         bx={"files": ["lut/crc8_glue.v"], "top": "crc8_glue",
             "pinmap": {"in": {"din": "pi0", "stb": "pi2_rise"}, "out": {"crc[%d]" % i: "bo%d" % i for i in range(8)}}},
-        ext={"P8": uart_ev, "P9": spi["cs"], "P2": spi["sclk"], "P11": spi["mosi"], "P12": man},
-        idle={"P8": 1, "P9": 1, "P2": 0, "P11": 0, "P12": 0, "P0": 1},
-        tx_init={1: [0xA5000000] * len(cmds)}, drain=1000,
-        spec="Three engines and the bx_block at the same time on separate pins; E0 and E1 share the SRAM macro "
-             "through the arbiter while E1 makes table lookups.",
-        readme="Three engines run at once from one bitstream at 50 MHz: E0 receives five 9-bit UART frames on "
-               "ui_in[0] (uart9_rx.pdl), E1 is the 4 MHz SPI target with the 256-entry reply lookup on ui_in[1..3] "
-               "and uio[0] (spi_target_lookup.pdl, assembled for E1), E2 receives a 10 Mbit/s Manchester frame on "
-               "ui_in[4] (manchester_rx_10m_e2.pdl, 5 clocks per bit at 50 MHz). The SPI and Manchester traffic falls "
-               "inside the UART frames. Each part is checked with its reference checker as in the single scenarios. At the "
-               "same time bx_block runs lut/crc8_glue.v: a CRC-8 (poly 0x07, init 0) over every MISO bit at each SCK "
-               "rise (SCK moved to uio[2] because the bx rise nets exist only for pi0..7); crc[5:0] on uo_out[5:0], "
-               "crc[7:6] on uio[4:3]; the check compares the final CRC with a separate bitwise CRC-8 of the MISO bytes.",
+        ext={"P9": spi["cs"], "P2": spi["sclk"], "P11": spi["mosi"], "P12": man},
+        idle={"P9": 1, "P2": 0, "P11": 0, "P12": 0, "P0": 1},
+        tx_init={0: [0xA5000000] * len(cmds)}, drain=1000,
+        spec="The SRAM engine, the latch engine and the bx_block at the same time on separate pins, from one "
+             "bitstream; E0 makes table lookups in the SRAM macro while it runs from it.",
+        readme="The three blocks of the chip run at once from one bitstream at 50 MHz: E0 is the 4 MHz SPI target "
+               "with the 256-entry reply lookup on ui_in[1], uio[2], ui_in[3] and uio[0] (spi_target_lookup.pdl), E2 "
+               "receives a 10 Mbit/s Manchester frame on ui_in[4] (manchester_rx_10m_e2.pdl, 5 clocks per bit at "
+               "50 MHz). The Manchester frame falls inside the first SPI frame. Each part is checked with its "
+               "reference checker as in the single scenarios. At the same time bx_block runs lut/crc8_glue.v: a "
+               "CRC-8 (poly 0x07, init 0) over every MISO bit at each SCK rise (SCK is on uio[2] because the bx rise "
+               "nets exist only for pi0..7); crc[5:0] on uo_out[5:0], crc[7:6] on uio[4:3]; the check compares the "
+               "final CRC with a separate bitwise CRC-8 of the MISO bytes.",
     )
 
     def chk(res):
         out = []
-        for c in (golden.uart9_rx(res, "P8", baud, frames),
-                  golden.spi_target(res, "P9", "P2", "P11", "P0", cmds, 0xA5, reply),
+        for c in (golden.spi_target(res, "P9", "P2", "P11", "P0", cmds, 0xA5, reply),
                   golden.manchester_rx(res, "P12", 10_000_000, m_bits[0], m_bits[1], m_bits[2], engine=2)):
             out += [x for x in c if not x[0].startswith("no words on other engines")]
         bad = [(e, "%08x" % w) for (e, w, _k) in res.fifo if e not in (0, 2)]
-        out.append(("no RX words from E1", not bad, str(bad)))
+        out.append(("RX words only from E0 and E2", not bad, str(bad)))
         out += golden.crc8_bx(res, [b for c in cmds for b in (0xA5, reply[c])])
         return out
     sc.checks = chk

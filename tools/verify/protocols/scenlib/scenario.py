@@ -76,6 +76,8 @@ class Scenario:
 
     # ---- program images ----
     def engine_maps(self):
+        if 1 in self.engines:
+            raise ValueError("scenario %s gives a program to E1: the chip and the RTL harness have no E1" % self.name)
         maps = {}
         for e, fn in sorted(self.engines.items()):
             path = os.path.join(paths.HERE, fn)
