@@ -5,7 +5,7 @@
 #   2. test/smoke.trace and test/smoke_e0.trace are exactly what the toolchain in tools/gpihost writes for the smoke
 #      program and for the E0 UART stage (make_smoke_trace.py)
 #   3. yosys elaborates the top (hierarchy, proc, flatten) with the hand-placed cells as black boxes
-#   4. the elaborated top has 148 hold-delay cells (sg13cmos5l_dlygate4sd3_1) and one SRAM macro instance (check_dly.py)
+#   4. the elaborated top has 116 hold-delay cells (sg13cmos5l_dlygate4sd3_1) and one SRAM macro instance (check_dly.py)
 # Usage: tools/verify/top/run_top_checks.sh        (no arguments; outputs in tools/verify/top/out/)
 # Needs on PATH: verilator, python3 (with the packages tools/gpihost needs), yowasp-yosys or yosys.
 # Exit 0 only if every check passes.
@@ -68,6 +68,7 @@ while IFS='|' read -r name gopt; do
 done <<'EOF'
 as_built|
 fd2|-GFD=2
+n_sram2|-GN_SRAM=2
 EOF
 
 # ---- part 3: smoke trace
@@ -94,7 +95,7 @@ if [ "$rc" -eq 0 ] && [ -s "$OUT/top_flat.v" ]; then
 fi
 result "$ok" "yosys elaborates $TOP (exit $rc, out/yosys_elab.log)"
 if [ "$ok" -eq 0 ]; then
-    line=$(python3 -I -B "$HERE/check_dly.py" "$OUT/top_flat.v" --expect 148)
+    line=$(python3 -I -B "$HERE/check_dly.py" "$OUT/top_flat.v" --expect 116)
     rc=$?
     result "$rc" "elaborated top: $line"
 else

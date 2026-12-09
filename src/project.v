@@ -1,6 +1,7 @@
 `default_nettype none
-// tt_um_gaurav5_5_gpihost.v: GPIHost "2 + 1 Time-Slice + Latch LUT4 Fabric" full-chip top.
-//   - E0, E1: 2 x 64-slot SRAM-backed Time-Slice engines (SA=6, A1..A6=1, LF16=0, LC=1) sharing sram0 (256x32)
+// tt_um_gaurav5_5_gpihost.v: GPIHost "1 + 1 Time-Slice + Latch LUT4 Fabric" full-chip top.
+//   - E0:     1 x 64-slot SRAM-backed Time-Slice engine (SA=6, A1..A6=1, LF16=0, LC=1) owning sram0 (256x32)
+//   - E1:     unpopulated in the 3-slot shell address map when N_SRAM=1 (outputs and arbiter port tied off)
 //   - E2:     1 x 2**E2_SA-slot 1-clock Local-Latch Time-Slice engine (SA=E2_SA, A1..A5=1, A6=0, LF16=0, LC=1)
 //   - u_bx:   Latch-configured acyclic LUT4 + FF fabric (bx_block, STORE=BX_STORE)
 //   - Shell:  gp_host_link (ui_in[7:6], uo_out[7:6]) + gp_cfg_bridge + gp_pinmat (20 protocol pins) + gp_stream_fifos
@@ -12,7 +13,8 @@ module tt_um_gaurav5_5_gpihost #(
     parameter FLOP_MV  = 0,
     parameter E2_SA    = 5,
     parameter BX_STORE = 1,
-    parameter LCLR     = 1
+    parameter LCLR     = 1,
+    parameter N_SRAM   = 1
 ) (
     input  wire [7:0] ui_in,
     output wire [7:0] uo_out,
@@ -61,7 +63,9 @@ module tt_um_gaurav5_5_gpihost #(
         .irq_att(irq_att)
     );
 
-    gp_cfg_bridge #(.WDR_MODE(WDR_MODE)) u_bridge (
+    localparam [4:0] WDR_STAGES = (N_SRAM >= 2) ? 5'b11111 : 5'b11101;
+
+    gp_cfg_bridge #(.WDR_MODE(WDR_MODE), .WDR_STAGES(WDR_STAGES)) u_bridge (
         .clk(clk), .rst_n(rst_n),
         .mem_we(mem_we), .mem_addr(mem_addr), .mem_wdata(mem_wdata), .mem_rdata(mem_rdata),
         .reg_we(reg_we), .reg_addr(reg_addr), .reg_rdata(reg_rdata), .irq_att(irq_att),
@@ -117,7 +121,7 @@ module tt_um_gaurav5_5_gpihost #(
         end
     end
 
-    // ---- 5. Engines E0 & E1 (64-slot SRAM-backed + A6 lookup) + shared 256x32 sram0
+    // ---- 5. SRAM-backed engine(s) (E0 when N_SRAM=1; E0 & E1 when N_SRAM=2) + 256x32 sram0
     wire [1:0]  rq_hi, rq_lo, rq_we, rq_gnt;
     wire [15:0] rq_addr;
     wire [63:0] rq_din, rq_bm;
@@ -128,7 +132,7 @@ module tt_um_gaurav5_5_gpihost #(
 
     genvar ge;
     generate
-        for (ge = 0; ge < 2; ge = ge + 1) begin : g_sram_eng
+        for (ge = 0; ge < N_SRAM; ge = ge + 1) begin : g_sram_eng
             wire [5:0]  slot;
             wire [37:0] sword;
             wire        rhit, etrans, tlu, t_vld, dbg_unused;
@@ -170,6 +174,33 @@ module tt_um_gaurav5_5_gpihost #(
             );
 
             wire _unused_se = &{1'b0, dbg_unused, slot_nxt_unused};
+        end
+    endgenerate
+
+    // When N_SRAM = 1, engine slot 1 is unpopulated while the 3-slot shell address map remains intact:
+    // its pad outputs/enables, FIFO strobes, status flags, LFSR, busy bit, and SRAM arbiter request port are tied to 0.
+    generate
+        if (N_SRAM < 2) begin : g_no_e1
+            assign e_pout[7:4]        = 4'd0;
+            assign e_poe[7:4]         = 4'd0;
+            assign e_pout_d[7:4]      = 4'd0;
+            assign e_poe_d[7:4]       = 4'd0;
+            assign e_tx_pull[1]       = 1'b0;
+            assign e_rx_push[1]       = 1'b0;
+            assign eng_rx_word[63:32] = 32'd0;
+            assign e_flag0[1]         = 1'b0;
+            assign e_fail[1]          = 1'b0;
+            assign e_match2[1]        = 1'b0;
+            assign e_lfsr[31:16]      = 16'd0;
+            assign sram_busy[1]       = 1'b0;
+            assign rq_hi[1]           = 1'b0;
+            assign rq_lo[1]           = 1'b0;
+            assign rq_we[1]           = 1'b0;
+            assign rq_addr[15:8]      = 8'd0;
+            assign rq_din[63:32]      = 32'd0;
+            assign rq_bm[63:32]       = 32'd0;
+            wire _unused_e1 = &{1'b0, e_s[7:4], blk_run[1], soft_rst[1], blk_we[1], e1_wdr, peer_in[1],
+                                eng_fifo_ready[1], eng_tx_word[63:32], rq_gnt[1]};
         end
     endgenerate
 
