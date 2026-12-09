@@ -251,13 +251,16 @@ def pack_bitstream(
 
 
 class _SlotScan:
-    """Control state of the ce_slotsram job sequencer of one SRAM engine (E0, E1): what makes its busy bit 1 and what
-    it asks of the shared macro port. The table words themselves are read straight from the tables, so a job moves no data.
+    """The ce_slotsram job sequencer of one SRAM engine (E0, E1): what makes its busy bit 1, what it asks of the shared
+    macro port, and the words it holds for the core: the current slot word, the prefetched word of the default next
+    slot and the target word of each reaction row. The core runs from these words, not from the table.
 
     A job is two macro reads and takes 5 clocks with a free port (idle, request lo, capture lo, request hi, capture hi).
     A slot or row write, or the run bit falling, restarts the scan: the current slot word, its prefetch word and the 16
-    row targets (18 jobs, 90 clocks). Every slot change of a running engine asks for one prefetch job.
-    A host frame takes no model clocks: a write or a stop is seen at the next step().
+    row targets (18 jobs, 90 clocks). Every slot change of a running engine asks for one prefetch job; a job in flight
+    is not stopped, so after two slot changes less than a job apart the second prefetch starts late.
+    A host frame takes no model clocks: a write or a stop is seen at the next step(). When the host sets the run bit
+    the pending scan is finished at once (settle), as if the host had waited for busy = 0.
     """
 
     IDLE, RLO, WLO, RHI, WHI = range(5)
@@ -274,9 +277,37 @@ class _SlotScan:
         self.sp = 0
         self.wr_req = 0        # a slot or raw word was written since the last clock (wr_lo, wr_hi, wr_raw)
         self.restart_req = 0   # a slot or row was written, or the run bit fell, since the last clock (restart)
+        # The words the module holds, as (low 32 bits, next field): the core runs from cur, not from the table.
+        self.jn = 0            # slot number of the job in flight
+        self.cur_lo = 0        # cur_q: the word of the current slot (c_word)
+        self.cur_hi = 0
+        self.nxt_lo = 0        # nxt_q: the prefetched word of the default next slot
+        self.nxt_hi = 0
+        self.cache_lo = [0] * 16   # cache_q: the word of the target slot of each reaction row
+        self.cache_hi = [0] * 16
 
     def busy(self):
         return bool(self.scn or self.pfp or self.wpend or self.st != self.IDLE or self.wr_req or self.restart_req)
+
+    def settle(self, c_slot, rtgt, lo_tab, hi_tab):
+        """Finish a pending write and the table scan at once: the state the module is in when the host has waited
+        for busy = 0, as the host rules ask before it sets the run bit. A host frame takes no model clocks, so the
+        model cannot let that time pass by itself."""
+        self.st = self.IDLE
+        self.jt = self.J_ROW
+        self.jr = 15
+        self.jn = rtgt[15]
+        self.pfp = 0
+        self.scn = 0
+        self.wpend = 0
+        self.stale = 0
+        self.sp = 16
+        self.wr_req = 0
+        self.restart_req = 0
+        self.cur_lo, self.cur_hi = lo_tab[c_slot], hi_tab[c_slot]
+        self.nxt_lo, self.nxt_hi = lo_tab[self.cur_hi], hi_tab[self.cur_hi]
+        self.cache_lo = [lo_tab[t] for t in rtgt]
+        self.cache_hi = [hi_tab[t] for t in rtgt]
 
     def requests(self, lk_act):
         """(rq_hi, rq_lo) to ce_sramarb in this clock; lk_act is the engine's lookup request (c_run && lk_rq && !wpend)."""
@@ -285,11 +316,40 @@ class _SlotScan:
         rq_lo = bool((not self.wpend) and (not lk_act) and reqing and self.jt != self.J_NXT)
         return rq_hi, rq_lo
 
-    def edge(self, sch, gnt, lk_act):
-        """One clock edge. sch: the core changes slot (rhit or etrans); gnt: the port grant of this clock."""
+    def edge(self, sch, gnt, lk_act, rhit, ridx, c_slot, rtgt, lo_tab, hi_tab):
+        """One clock edge. sch: the core changes slot (rhit or etrans); gnt: the port grant of this clock.
+        rhit, ridx: a reaction row fired and its number; c_slot: the core's slot number before the edge; rtgt: the
+        target slot of each of the 16 rows; lo_tab, hi_tab: the slot table in the macro (low words, next fields).
+
+        A job reads the word of slot jn: its low half is taken at the end of the WLO clock, its next field at the end
+        of the WHI clock. A reaction row loads cur from the cache, a default transition loads it from nxt, whatever
+        nxt holds then: a default transition that comes before the prefetch of its slot is done runs a stale word.
+        """
         idle = self.st == self.IDLE
         reqing = self.st in (self.RLO, self.RHI)
+        cap_lo = self.st == self.WLO
         cap_hi = self.st == self.WHI
+        cur_lo, cur_hi = self.cur_lo, self.cur_hi
+        if self.jt == self.J_CUR:
+            if cap_lo:
+                cur_lo = lo_tab[self.jn]
+            if cap_hi:
+                cur_hi = hi_tab[self.jn]
+        if rhit:
+            cur_lo, cur_hi = self.cache_lo[ridx], self.cache_hi[ridx]
+        elif sch:
+            cur_lo, cur_hi = self.nxt_lo, self.nxt_hi
+        if self.jt == self.J_NXT:
+            if cap_lo:
+                self.nxt_lo = lo_tab[self.jn]
+            if cap_hi:
+                self.nxt_hi = hi_tab[self.jn]
+        if self.jt == self.J_ROW:
+            if cap_lo:
+                self.cache_lo[self.jr] = lo_tab[self.jn]
+            if cap_hi:
+                self.cache_hi[self.jr] = hi_tab[self.jn]
+        jn = self.jn
         job_gnt = bool(gnt and (not self.wpend) and reqing and (not lk_act))
         wr_gnt = bool(gnt and self.wpend)
         start_ok = idle and not self.wpend
@@ -329,14 +389,17 @@ class _SlotScan:
             if start_ok:
                 if self.pfp:
                     jt = self.J_NXT
+                    jn = self.cur_hi
                     st = self.RLO
                 elif self.scn:
                     st = self.RLO
                     if self.sp == 0:
                         jt = self.J_CUR
+                        jn = c_slot
                     else:
                         jt = self.J_ROW
                         jr = (self.sp - 1) & 0xF
+                        jn = rtgt[jr]
         elif self.st == self.RLO:
             if job_gnt:
                 st = self.WLO
@@ -348,7 +411,8 @@ class _SlotScan:
         else:
             st = self.IDLE
 
-        self.st, self.jt, self.jr = st, jt, jr
+        self.st, self.jt, self.jr, self.jn = st, jt, jr, jn
+        self.cur_lo, self.cur_hi = cur_lo, cur_hi
         self.pfp, self.scn, self.wpend, self.stale, self.sp = pfp, scn, wpend, stale, sp
         self.wr_req = 0
         self.restart_req = 0
@@ -455,8 +519,14 @@ class _EngineSim:
         c_rl4 = self.regs[0x24A] & 0xF
         c_ones = (self.regs[0x24A] >> 4) & 1
 
-        lo = self.slot_lo[self.slot]
-        nxt_default = self.slot_hi[self.slot]
+        if self.scan is not None:
+            # SRAM engine: the core runs the word ce_slotsram holds for it (cur_q), which is the table word of
+            # self.slot except after a default transition that came before the prefetch was done
+            lo = self.scan.cur_lo
+            nxt_default = self.scan.cur_hi
+        else:
+            lo = self.slot_lo[self.slot]
+            nxt_default = self.slot_hi[self.slot]
         w_ch = [(lo >> (5 * i)) & 0x1F for i in range(4)]
         w_tset = (lo >> 20) & 0x7
         w_start = (lo >> 23) & 0x7
@@ -554,7 +624,7 @@ class _EngineSim:
 
         # Reaction rows (lowest index wins)
         sa = self.sa
-        rhit, rtgt, ract = 0, 0, 0
+        rhit, rtgt, ract, ridx = 0, 0, 0, 0
         for r in range(16):
             rw = self.rows[r]
             en = (rw >> (2 * sa + 9)) & 1
@@ -573,6 +643,7 @@ class _EngineSim:
             if not rwok:
                 continue
             rhit = 1
+            ridx = r
             rtgt = rw & ((1 << sa) - 1)
             ract = (rw >> (2 * sa + 6)) & 0x7
             if self.sram is not None and ((rw >> (2 * sa + 12)) & 1):
@@ -613,6 +684,7 @@ class _EngineSim:
             "pout_d": pout_d,
             "poe_d": poe_d,
             "rhit": rhit,
+            "ridx": ridx,
             "rtgt": rtgt,
             "ract": ract,
             "etrans": etrans,
@@ -865,10 +937,15 @@ class GPIHostOracle:
 
     def _set_run_ctrl(self, new_mask):
         old_blk = [self._blk_run(b) for b in range(4)]
+        old_ctrl = self.run_ctrl
         self.run_ctrl = new_mask & 0xF
         for e in self._sram_eng:
+            eng = self.engines[e]
             if old_blk[e] and not self._blk_run(e):
-                self.engines[e].scan.restart_req = 1
+                eng.scan.restart_req = 1
+            if ((self.run_ctrl >> e) & 1) and not ((old_ctrl >> e) & 1) and eng.scan.busy():
+                # the host sets run: it has waited for busy = 0 (host rule), so the table scan is done
+                eng.scan.settle(eng.slot, [rw & 0x3F for rw in eng.rows], eng.slot_lo, eng.slot_hi)
 
     def _pi(self):
         return (self.cfg_filt_bypass & self.s2) | ((~self.cfg_filt_bypass & 0x3FFF) & self.filt)
@@ -1229,10 +1306,13 @@ class GPIHostOracle:
             self.rx_push_q[e] = push
             if pull and self.tx_fifos[e]:
                 self.tx_fifos[e].popleft()
-            self.engines[e].commit_edge(e_s[e], c_run, 0, tx_words[e], combs[e], lk_gnt=lk_gnts[e])
+            eng = self.engines[e]
+            c_slot = eng.slot
+            eng.commit_edge(e_s[e], c_run, 0, tx_words[e], combs[e], lk_gnt=lk_gnts[e])
             if e in self._sram_eng:
                 sch = bool(combs[e]["rhit"] or combs[e]["etrans"])
-                self.engines[e].scan.edge(sch, port_gnt[e], lk_act[e])
+                eng.scan.edge(sch, port_gnt[e], lk_act[e], combs[e]["rhit"], combs[e]["ridx"], c_slot,
+                              [rw & 0x3F for rw in eng.rows], eng.slot_lo, eng.slot_hi)
 
         # Advance bridge restart sequencer: the release looks at busy as it was before this clock edge
         for b in range(4):

@@ -145,6 +145,9 @@ class Assembler:
         self.pre = 0
         self.timing = {}
         self.timing_meta = {}
+        self.timing_ev = {}       # timing set -> (e1, e2) in slices
+        self.slot_timing = {}     # slot -> its timing set
+        self.row_lines = []       # source line of each reaction row
         self.chars = {"hold": 0}
         self.char_list = [(0, 0, 0, 0)]
         self.cells = {}
@@ -315,6 +318,7 @@ class Assembler:
                     idx = len(self.timing)
                     self.timing[name] = (idx, (per - 1) | (e[0] << 6) | (e[1] << 12) | (e[2] << 18) | (ps << 24))
                     self.timing_meta[name] = (per, ps)
+                    self.timing_ev[name] = (e[0], e[1])
                 elif cmd == "char":
                     name = tok[1]
                     if name in self.chars:
@@ -372,8 +376,10 @@ class Assembler:
         for ln, d in pending_rows:
             try:
                 self.add_row(d)
+                self.row_lines.append(ln)
             except (AsmError, KeyError, ValueError) as ex:
                 raise AsmError("line %d: %s" % (ln, ex)) from ex
+        self.check_row_targets()
 
     def add_slot(self, name, d):
         sa = self.sa
@@ -389,6 +395,7 @@ class Assembler:
             raise AsmError("start line must be one of lines 1..7")
         rep = d.get("rep", "0")
         clocks = None
+        self.slot_timing[name] = tname
         self.slot_clocks1[name] = per * (self.pre + 1) * (1 << (2 * ps))
         if rep == "forever":
             rm, rp = 1, 0
@@ -458,6 +465,82 @@ class Assembler:
             | (a6bit << (2 * sa + 12))
         )
         self.rows.append((d, w))
+
+    def row_first_clock(self, d, scope_slot):
+        """The first clock of slot scope_slot (1 = its first clock) at whose end the reaction row d can fire, or None
+        if its window never opens there. A window opens one clock after its edge; this gives the clock of the edge
+        itself, which is one clock early and so on the safe side."""
+        win = d.get("window", "")
+        if d["when"] == "rep_done" and _bit_flag("row pol", d.get("pol", "1")):
+            # the line is 1 only in the last clock of the slot's last pass, never in a rep=forever slot
+            _name, _lo, _nxt, forever, clocks = self.slots[self.slot_idx[scope_slot]]
+            return None if forever else clocks
+        if win in ("", "before1"):
+            return 1
+        tname = self.slot_timing[scope_slot]
+        per, ps = self.timing_meta[tname]
+        e1, e2 = self.timing_ev[tname]
+        edge = e1 if win == "e1e2" else e2
+        if edge > per - 1:
+            return None
+        return edge * (self.pre + 1) * (1 << (2 * ps)) + 1
+
+    def check_row_targets(self):
+        """MINSLOT for slots entered by a reaction row (SRAM engines only).
+
+        The slot table of E0 and E1 (ce_slotsram) fetches the word of the default next slot with one job of JOB = 5
+        clocks, one job at a time, and a job in flight is not stopped. After a default transition no job is in
+        flight, the job of the new slot starts in its clock 1 and the slot may end after MINSLOT clocks. A reaction
+        row can change slot while the job of its scope slot (or an older one) is still in flight; the job of the
+        target slot then starts late, and a default transition out of the target slot before that job is done runs
+        a stale slot word.
+
+        wait[X] = the latest clock of slot X in which its job starts (1 after a default transition). For a row that
+        can fire at the end of clock k or later of its scope slot S: if k <= wait[S] the row can fire just as the
+        job of S starts and the target waits JOB clocks; otherwise it waits wait[S] + JOB - k clocks (at least 1).
+        A target slot that is left by a default transition must last MINSLOT + wait - 1 clocks.
+        """
+        if self.engine_id not in (0, 1):
+            return
+        JOB = 5
+        names = [s[0] for s in self.slots]
+        wait = {n: 1 for n in names}
+        why = {}
+        changed = True
+        while changed:
+            changed = False
+            for i, (d, _w) in enumerate(self.rows):
+                tgt = d["goto"]
+                for sc in (names if d["scope"] == "any" else [d["scope"]]):
+                    k = self.row_first_clock(d, sc)
+                    if k is None:
+                        continue
+                    if k <= wait[sc]:
+                        cand = JOB
+                    else:
+                        cand = max(1, wait[sc] + JOB - k)
+                    if cand > wait[tgt]:
+                        wait[tgt] = cand
+                        why[tgt] = (i, sc, k)
+                        changed = True
+        lookup_tgts = set(d["goto"] for d, _w in self.rows if d.get("do", "none") == "lookup")
+        loadrep_tgts = set(d["goto"] for d, _w in self.rows if d.get("do", "none") == "loadrep")
+        for name, _lo, _nxt, forever, clocks in self.slots:
+            if forever or wait[name] == 1:
+                continue
+            base = max(self.minslot, 9) if name in lookup_tgts else self.minslot
+            need = base + wait[name] - 1
+            have = self.slot_clocks1[name] if name in loadrep_tgts else clocks
+            if have < need:
+                i, sc, k = why[name]
+                raise AsmError(
+                    "line %d: slot %r lasts %d clocks%s, but this reaction row can enter it as early as clock %d of "
+                    "slot %r, while the slot table is still fetching for an earlier slot change: it needs >= %d clocks "
+                    "on E%d (make the slot longer, give it rep=forever, or keep the row from firing early with window=)"
+                    % (self.row_lines[i], name, have,
+                       " when the loaded repeat count is 0" if name in loadrep_tgts else "",
+                       k, sc, need, self.engine_id)
+                )
 
     def build_map(self, full_image=True):
         nslots = 1 << self.sa

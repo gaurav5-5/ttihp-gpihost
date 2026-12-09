@@ -3,18 +3,19 @@ from gpihost import gpasm
 
 
 SAMPLE_UART_E0 = """
-# 8N1 UART TX/RX smoke table for E0 (SA=6, MINSLOT >= 6)
+# 8N1 UART TX/RX smoke table for E0 (SA=6, MINSLOT >= 6; START is entered by a row in clock 1 of IDLE: >= 10)
 ctrl pre=0 msb=0
 thr 8
 lfsr width=15 poly=0x4599 init=0x0000 residue=0x0000 msb=1
 timing T_POLL period=1
 timing T_BIT  period=8 e1=3 e2=7
+timing T_START period=10
 char   DRV0   e0=d0
 char   DRV1   e0=d1
 char   DATA   e0=data
 char   SMP    e1=smp
 slot IDLE timing=T_POLL rep=forever s0=DRV1
-slot START timing=T_BIT next=BITS s0=DRV0
+slot START timing=T_START next=BITS s0=DRV0
 slot BITS  timing=T_BIT rep=7 next=STOP s0=DATA s1=SMP
 slot STOP  timing=T_BIT next=IDLE s0=DRV1
 row scope=IDLE when=fifo goto=START do=pull

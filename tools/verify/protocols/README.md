@@ -45,11 +45,17 @@ The full log goes to `out/run_all.log`. One scenario alone: `python3 tools/verif
 | `manchester_tx_10m_e0_40mhz` | E0, 40 MHz | Manchester transmit at 10 Mbit/s (IEEE 802.3 coding) on a differential pair from an SRAM engine: a 64-bit burst the host wrote already coded (one TX bit per half bit time), sent with no gap between TX words, then the start-of-idle signal | `models/manchester.py` on TD+; both outputs against the ideal waveform on every clock |
 | `manchester_tx_10m_e0_60mhz` | E0, 60 MHz | the same at 60 MHz (3 clocks per half bit time; its own program file) | as above |
 
-Then two more checks:
+Then three more checks:
 
 - `check-selftest` (`tests/test_checks.py`): for every scenario the checks must fail on an empty run, on a run with
   two bits of the first FIFO word flipped (where the scenario checks FIFO word contents), on a run without its FIFO
   words, and on a run with every chip-driven pad inverted; and they must pass on the vectors the run just wrote.
+- `short-slots-model-rtl` (`tests/test_short_slots.py`): a UART transmitter on E0 whose reaction row leaves the idle
+  slot in its first clock, with all slots 6, 7, 8, 9, 10 and 12 clocks long, with a 10-clock start slot among
+  8-clock slots, and with a row window. With the short slots the start slot ends before the slot table has
+  fetched its next slot, and the RTL runs a stale slot word (the assembler refuses these programs; the test lowers
+  its limit to get them). Model and RTL must agree on every clock in all eight cases, and the RTL must send the
+  right bytes exactly in the cases where the assembler's rule says it does.
 - `lut-glue-mapping` (`lut/map_luts.py`): `lut/crc8_glue.v` (serial CRC-8), `lut/quad_dec.v` (quadrature decoder)
   and `lut/hs4_arb.v` (4-way token-ring arbiter) are mapped onto `tools/gpihost/arch/N16_K16.json` and
   `N16_K8.json` with `tools/gpihost/bxmap.py`, which also checks equivalence over 600 random clocks.
@@ -76,6 +82,9 @@ low-speed receive, USB bus turnaround, 10BASE-T link pulses, LIN auto-baud.
   pin-level replay on the chip top; `out/sim/` holds the compiled RTL image and the simulation work files.
 
 ## Model and RTL: one known timing difference
+
+(Slots that end before the slot-table prefetch is done are not a difference: the model holds the slot-table words
+as the RTL does. See `short-slots-model-rtl` above.)
 
 **Table lookup latency.** When an E0 program looks up a byte in the SRAM table (the `do=lookup` action), the
 Python model puts the byte into the TX shift register in the same clock. The RTL puts it there 2 clocks after the
