@@ -160,6 +160,7 @@ sim_check "tb_slotlat_shell on ce_eng_lat"                    -D TB_WRAP=1 "$TB/
 sim_check "tb_slotlat_shell on ce_eng_lat, FLOP_MV=1 WDR_POS" -D TB_WRAP=1 -D TB_FLOP_MV=1 -D TB_WDR_POS=1 "$TB/tb_slotlat_shell.v" "$RTL/ce_eng_lat.v" $REF $CORE
 sim_check "tb_e2_rand (32 slots, 16 rows, soft reset) seed 2" -D SEED=2 -D NPH=40 "$TB/tb_e2_rand.v" "$RTL/ce_eng_lat.v" $REF $CORE $WDR
 sim_check "tb_e2_rand seed 3, FLOP_MV=1 WDR_POS"              -D SEED=3 -D NPH=40 -D TB_FLOP_MV=1 -D TB_WDR_POS=1 "$TB/tb_e2_rand.v" "$RTL/ce_eng_lat.v" $REF $CORE $WDR
+sim_check "tb_can_destuff (CAN runlen reset on clear action)" "$TB/tb_can_destuff.v" "$RTL/ce_eng_lat.v" $CORE
 sim_check "tb_lock (SRAM engine) seed 1"                      -g 2012 -D SIM -D FUNCTIONAL -D SEED=1 $LOCK
 sim_check "tb_lock (SRAM engine) seed 3"                      -g 2012 -D SIM -D FUNCTIONAL -D SEED=3 $LOCK
 sim_check "tb_lock (SRAM engine) seed 7"                      -g 2012 -D SIM -D FUNCTIONAL -D SEED=7 $LOCK

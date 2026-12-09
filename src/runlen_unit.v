@@ -54,7 +54,8 @@
 // Reset: asynchronous, active low. run_count, last_bit and state reset to
 // run_count = 0, last_bit = 0, state = RUN.
 // clr: synchronous, priority over everything else; the same three values.
-// The engine's soft reset drives it, so that a soft reset engine starts with no run in progress. clr = 0: the cell as measured.
+// The engine's soft reset and its side action clear drive it, so that a soft reset engine and a new frame start with no run in
+// progress. clr = 0: the cell as measured.
 module runlen_unit (
     input  wire       clk,
     input  wire       rst_n,
@@ -92,7 +93,7 @@ module runlen_unit (
     wire        ins_full     = stuffing_on && (ins_run_next >= cfg_limit);
 
     // REMOVE mode locals (strobes gated by bit_valid and remove mode)
-    wire        rem_active   = (cfg_mode == 1'b1) && bit_valid;
+    wire        rem_active   = cfg_mode && bit_valid;
     wire        rem_full     = stuffing_on && (run_count >= cfg_limit);
     wire        rem_drop     = rem_active && rem_full && (bit_in != last_bit);
     wire        rem_err      = rem_active && rem_full && (bit_in == last_bit);
@@ -120,7 +121,7 @@ module runlen_unit (
                 last_bit  <= ~last_bit;
                 if (cfg_ones_only) run_count <= 4'd0;
                 else               run_count <= 4'd1;
-            end else if (cfg_mode == 1'b0) begin
+            end else if (!cfg_mode) begin
                 // INSERT
                 if (ins_accept) begin
                     last_bit  <= bit_in;

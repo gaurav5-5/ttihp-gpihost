@@ -991,7 +991,7 @@ module ce_core #(
         end else begin : g_rl
             wire rl_out, rl_ins;   // bit_out and stuff_insert are not needed in remove mode
             runlen_unit u_rl (
-                .clk(clk), .rst_n(rst_n), .clr(soft_rst),
+                .clk(clk), .rst_n(rst_n), .clr(soft_rst || act_clr),
                 .bit_in(bit_x), .bit_valid(smp_any),
                 .cfg_limit(c_rl4), .cfg_mode(1'b1), .cfg_ones_only(c_ones),
                 .bit_out(rl_out), .stuff_insert(rl_ins), .stuff_remove(stuff_remove), .err_flag(err_flag)
