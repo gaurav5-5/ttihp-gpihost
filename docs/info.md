@@ -4,9 +4,10 @@ Datasheet page for tt_um_gaurav5_5_gpihost (GPIHost). Rendered by the Tiny Tapeo
 
 ## How it works
 
-**Status: no layout of this design exists yet.** The chip in `src/` does not
-route at this size: global routing ends with overflow. This page describes
-GPIHost as its RTL behaves in simulation.
+**Status: the design is laid out; no silicon exists yet.** The layout of the
+chip in `src/` routes, meets timing at all three corners and passes the Tiny
+Tapeout precheck run locally. The section "What has been verified" lists what
+was measured and what is still open.
 
 GPIHost is a protocol emulator. A host (a microcontroller or FPGA) sends
 programs to the chip over a 4-pin link. The chip then drives and samples 20
@@ -20,12 +21,15 @@ Target: IHP SG13 CMOS5L, 8x4 tiles, clock 50 MHz (20 ns).
 
 | Block | What it does |
 |---|---|
-| E0, E1 | Two time-slice engines, 64 slots each. Slot programs live in one shared 256x32 SRAM macro. |
+| E0 | One time-slice engine, 64 slots. Its slot programs live in a 256x32 SRAM macro. |
 | E2 | One time-slice engine, 32 slots. Slots live in latches, and one slot can last a single clock. |
 | `bx_block` | A fabric of 4-input lookup tables (LUT4) with a flip-flop per cell, set up from the host. For glue logic, bit-level coding and small state machines. |
 | Pin matrix | Connects 20 protocol pins to engine and fabric signals. Includes input filtering and open-drain output. |
-| FIFOs | Six streaming FIFOs: one receive and one transmit FIFO per engine. Engines can also be wired to each other through them. |
+| FIFOs | Four streaming FIFOs: one receive and one transmit FIFO per engine. The engines can also be wired to each other through them. |
 | Host link | The 4-pin serial link and the configuration bridge that writes program words into the blocks. |
+
+The address map has room for a second SRAM engine, E1. This chip does not
+contain it (see "Address map").
 
 A time-slice engine steps through numbered slots. Each slot has a duration and
 a waveform on up to four pins. A slot can also sample inputs, shift data, run a
@@ -41,24 +45,24 @@ slot from what it saw.
    v
  +------------------------------+
  | host link + config bridge    |  frames in, program words out
- +--+------+------+------+------+
-    |      |      |      |  (configuration words, run control)
-    v      v      v      v
-  +----+ +----+ +----+ +--------------+
-  | E0 | | E1 | | E2 | |  bx_block    |
-  | 64 | | 64 | | 32 | |  LUT4 + FF   |
-  |slot| |slot| |slot| |  fabric      |
-  +-+--+ +-+--+ +-+--+ +------+-------+
-    |      |      |           |
-    +- shared 256x32 SRAM     |
-    |      |      |           |
-    v      v      v           v
+ +--+-------------+------+------+
+    |             |      |  (configuration words, run control)
+    v             v      v
+  +----+        +----+ +--------------+
+  | E0 |        | E2 | |  bx_block    |
+  | 64 |        | 32 | |  LUT4 + FF   |
+  |slot|        |slot| |  fabric      |
+  +-+--+        +-+--+ +------+-------+
+    |             |           |
+    +- 256x32 SRAM|           |
+    |             |           |
+    v             v           v
   +----------------------------------+
-  | 6 streaming FIFOs (RX/TX per     |   host reads RX, writes TX;
+  | 4 streaming FIFOs (RX/TX per     |   host reads RX, writes TX;
   | engine, engine-to-engine pipes)  |   engines can feed each other
   +----------------------------------+
-    |      |      |           |
-    v      v      v           v
+    |             |           |
+    v             v           v
   +----------------------------------+
   | pin matrix: 20 protocol pins     |
   +----------------------------------+
@@ -67,7 +71,7 @@ slot from what it saw.
      uo[5:0]   = O8..O13   outputs
 ```
 
-E0 and E1 share the SRAM. E2 does not use it.
+E0 uses the SRAM. E2 does not.
 
 ### Pins
 
@@ -129,7 +133,7 @@ from the host except the telemetry window.
 | Word address | Block | Access |
 |---|---|---|
 | 0x000..0x3FF | E0 configuration | write |
-| 0x400..0x7FF | E1 configuration | write |
+| 0x400..0x7FF | E1 configuration: not built in this chip, leave unused | write |
 | 0x800..0xBFF | E2 configuration | write |
 | 0xC00..0xDFF | `bx_block` | write |
 | 0xE00..0xE02 | pin matrix: input selects of E0, E1, E2 | write |
@@ -148,6 +152,14 @@ Pin matrix output pad word (0xE10 + pad number): bits [4:0] output select,
 for P0..P7 bits [6:5] output-enable mode and bit [7] open-drain; for O8..O13
 bit [6] output enable. Output select values 0..3 are E0 pins, 4..7 E1 pins,
 8..11 E2 pins. The first test below uses 8 (E2 pin 0).
+
+E1 is not built in this chip. Its four pins (output select 4..7) are constant
+0, and so are its output enables, its flags and its LFSR value. In every
+list on this page that names E0 / E1 / E2, the E1 entry (input select 0xE01,
+FIFO words 0xE31 and 0xE41, telemetry 0xE53 and 0xE56, bit 1 of run control,
+soft reset and FIFO flush, the E1 byte of the status word) keeps its place so
+that E2 and `bx_block` have the same addresses as in a chip with two SRAM
+engines. Leave these unused.
 
 ### Registers (REG_WRITE / REG_READ)
 
@@ -198,7 +210,7 @@ These come from the verified RTL and its tests.
    request that arrives while that block's restart sequence runs is absorbed
    (no second reset). Poll REG_READ 0x04 until the block's bit is 0 before
    the next request to it.
-6. After stopping an SRAM engine (E0 or E1) with REG_WRITE 0x03, wait for its
+6. After stopping the SRAM engine (E0) with REG_WRITE 0x03, wait for its
    busy bit to read 0 before setting run again.
 7. Read an RX FIFO head only after a status read showed a word present. Read
    0xE50 (or REG 0x05) first, then read and pop at most as many words as it
@@ -326,8 +338,9 @@ for the order.
 
 ### What has been verified
 
-No finished layout, gate-level or timing result exists for GPIHost yet (see
-the status at the top of this page).
+The layout results below are from the layout run of 9 December 2026 (LibreLane
+3.1.0.dev4, clock 20 ns). Timing corners: slow 1.08 V 125 C, typical 1.20 V
+25 C, fast 1.32 V -40 C.
 
 | Item | Status |
 |---|---|
@@ -335,15 +348,18 @@ the status at the top of this page).
 | Pin matrix open-drain rule and input filter | Formally proven by k-induction on the pin matrix block (unbounded proof; the harness checks 24 steps). |
 | Engines and LUT fabric, each in RTL simulation | Block tests exist. The sources for this page do not give their results. |
 | Python reference model of the whole chip | Frame builder and model have pytest tests (not re-run for this page). |
-| Joint synthesis (yosys, typical corner, cell area, before placement) | About 557,000 um2 (557,089) for the full design with the SRAM macro. Measured. |
-| Layout (place and route) | Not achieved. Runs of both sizing points (557,000 and 523,000 um2 in synthesis) ran into global routing overflow; the smaller one was at 68 % cell utilisation after hold repair (the one layout that routed on this project: 50 %). |
+| Synthesis in the layout flow (typical corner, cell area, before placement) | 457,372 um2, as the flow's synthesis report gives it. Measured. |
+| Layout (place and route) | Done. After placement and timing repair the cells take 599,955 um2 and the SRAM macro 49,488 um2; the tile is 53.8 % full. The router reports 0 design-rule errors and 0 antenna violations, and the layout matches the netlist (LVS, 0 differences). |
+| Static timing, all three corners | No setup and no hold violation. Smallest setup margin on a path that ends at a flip-flop: +1.70 ns (slow corner). Smallest hold margin: +0.075 ns (fast corner). 1,361 pins are over the slew limit at the slow corner (300 typical, 70 fast); they are reported, not repaired. |
+| Hand-placed hold-delay cells of the latch write-data stages | All 116 are present and connected in the final netlist (`tools/verify/top/check_dly.py`). |
+| Design-rule check | The Tiny Tapeout precheck, run locally, passes 10 of 10 checks, the KLayout SG13CMOS5L design-rule check included. Local KLayout 0.30.12; the submission precheck uses 0.30.8. The Magic design-rule check was not run. |
 | Full-chip RTL test (`test/`, see above) | Passes. Checked to fail when the reset value of an output enable or the run input of E2 is broken. |
-| Gate-level simulation | The same test passes on the netlist from synthesis (before placement). Not yet run on the routed netlist. |
-| Routing closure, timing sign-off (all three corners), design-rule checks | Not done. |
+| Gate-level simulation | The same test passes on the netlist of the routed layout: steps 1 to 5 and step 7 (step 6 reads internal signals and is skipped). Functional cell models, no back-annotated delays. |
+| Simulation with back-annotated delays, Magic design-rule check, the precheck on the Tiny Tapeout servers | Not done. |
 | Silicon | Not available. |
 
-Timing numbers such as pad-to-pad latency are estimates until layout and
-timing sign-off finish.
+Latency figures on this page, such as engine to pin, are in whole clocks
+and come from simulation.
 
 
 ## External hardware
