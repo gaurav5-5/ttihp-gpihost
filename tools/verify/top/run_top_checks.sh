@@ -2,7 +2,8 @@
 # run_top_checks.sh: checks of the GPIHost chip top in src/ (module tt_um_gaurav5_5_gpihost) that the cocotb test in
 # test/ does not make:
 #   1. Verilator lint (-Wall) of the whole top, as built and with the 2-word FIFO option (FD=2): no warning
-#   2. test/smoke.trace is exactly what the toolchain in tools/gpihost writes for the smoke program (make_smoke_trace.py)
+#   2. test/smoke.trace and test/smoke_e0.trace are exactly what the toolchain in tools/gpihost writes for the smoke
+#      program and for the E0 UART stage (make_smoke_trace.py)
 #   3. yosys elaborates the top (hierarchy, proc, flatten) with the hand-placed cells as black boxes
 #   4. the elaborated top has 148 hold-delay cells (sg13cmos5l_dlygate4sd3_1) and one SRAM macro instance (check_dly.py)
 # Usage: tools/verify/top/run_top_checks.sh        (no arguments; outputs in tools/verify/top/out/)
@@ -77,6 +78,11 @@ if [ "$rc" -eq 0 ] && cmp -s "$OUT/smoke.trace" "$ROOT/test/smoke.trace"; then
     ok=0
 fi
 result "$ok" "test/smoke.trace identical to what make_smoke_trace.py writes (generator exit $rc, out/make_smoke_trace.log)"
+ok=1
+if [ "$rc" -eq 0 ] && cmp -s "$OUT/smoke_e0.trace" "$ROOT/test/smoke_e0.trace"; then
+    ok=0
+fi
+result "$ok" "test/smoke_e0.trace identical to what make_smoke_trace.py writes (generator exit $rc, out/make_smoke_trace.log)"
 
 # ---- part 4: elaboration and cell counts
 # Absolute paths: YoWASP yosys does not resolve paths relative to the current directory (and cannot read /tmp).

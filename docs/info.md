@@ -305,6 +305,11 @@ Tiny Tapeout pins and checks, in order:
 5. The LUT fabric passes `uio_in[0]` to `uo_out[1]` through one flip-flop.
 6. RTL only: the host link status is clean, and a word sampled by E0 went
    through the E0 to E2 pipe into E2's transmit shift register.
+7. The 16 frames of `test/smoke_e0.trace` stop every block, load a UART
+   transmitter into E0 (10 clocks per bit, line on `uo_out[2]`), write three
+   bytes into the E0 transmit FIFO and start E0. The test decodes the three
+   bytes from the pin. This is the check of the SRAM engine that also runs
+   on the netlist.
 
 Run it with `make` in `test/`. With `GATES=yes` the test of the design that
 was hardened runs on its gate-level netlist: `test.py` for GPIHost (step 6 is
