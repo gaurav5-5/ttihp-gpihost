@@ -1,0 +1,56 @@
+# mil1553_rx.pdl : MIL-STD-1553B word receiver on E0 (SRAM slot table) at a 50 MHz clock. 1 Mbit/s, one bit time T = 50 clocks.
+# Inputs: s0 = RXP, s1 = RXN, the two receiver outputs of a bus transceiver (RXP = 1 while the bus is positive,
+# RXN = 1 while it is negative, both 0 while the bus is quiet). Outputs: s2 = ACT (1 from the middle of a sync until
+# the bus is quiet again), s3 = ERR (a 10-clock pulse after a word with wrong parity).
+#
+# Method: every edge of RXN is classified by the time since the last accepted edge (as manchester_rx_1m.pdl does):
+#   sync      after the first activity, the RXN edge in the middle of the sync must come 1.28 T to 1.76 T later;
+#   first bit its mid-bit edge comes 2 T after the middle of the sync: accepted from 1.76 T;
+#   data bits a mid-bit edge comes 1 T after the last one: accepted from 0.72 T (an edge at the bit boundary, 0.5 T, is not);
+#   next word (no gap inside a message) the middle of its sync comes 2 T after the mid-bit edge of the parity bit:
+#             accepted from 1.72 T to 2.2 T; if none comes for 2.32 T the bus is quiet and the receiver waits for activity.
+# A bit is the level of RXN just after its mid-bit edge (logic 1 = positive, then negative). The same sample, taken
+# twice just after the middle of the sync, gives the word type (1 = command or status sync, 0 = data sync).
+#
+# RX word (msb=1: every sample shifts in at bit 0), pushed after the 19th sample when the parity is right:
+#   bits 18 and 17 = word type, bits 16:1 = the 16 data bits, bit 0 = the parity bit; bits 31:19 are older samples.
+# Parity: the 1-bit LFSR is the XOR of all samples of the word. The type is sampled twice and cancels, so the XOR
+# is 1 exactly when data and parity bit have odd parity. A word with wrong parity is not pushed; ERR pulses.
+# pre=1: a slice is 2 clocks. A row with window=e1e2 first fires 2 e1 + 2 clocks after the edge that started the slot.
+ctrl   pre=1 msb=1
+thr    19
+lfsr   width=1 poly=1 init=0 residue=1
+
+timing TI period=32
+timing TS period=45 e1=31 e2=43          # sync: RXN edge accepted from 64 to 87 clocks after the first activity; 90 clocks at most
+timing TF period=62 e1=43 e3=1           # first bit: second type sample at clock 2; mid-bit edge accepted from 88 clocks
+timing TB period=38 e1=17                # data bits: mid-bit edge accepted from 36 clocks; 76 clocks without one end the word
+timing TG period=56 e1=42 e2=54 e3=5     # after a word: middle of the next sync accepted from 86 to 109 clocks; ERR low after 10
+
+char TYP   e0=smp e3=smp                 # the word type, sampled twice
+char SMP   e0=smp
+char ON    e0=d1
+char OFF   e0=d0
+char PULSE e0=d1 e3=d0
+
+cell START fn="a or b" a=r0 b=r1         # the bus becomes active
+cell EDGE1 fn="a or b" a=r1 b=f1         # any edge of RXN
+
+slot IDLE  timing=TI rep=forever s2=OFF s3=OFF next=IDLE
+slot SYNC  timing=TS next=IDLE
+slot FIRST timing=TF s1=TYP s2=ON next=IDLE
+slot BIT   timing=TB s1=SMP next=IDLE
+slot CHK   timing=TI rep=forever next=CHK
+slot WGAP  timing=TG next=IDLE
+slot WGAPE timing=TG s3=PULSE next=IDLE
+
+row scope=IDLE  when=c:START goto=SYNC
+row scope=SYNC  when=c:EDGE1 window=before1 goto=IDLE            # an edge too early: not a sync
+row scope=SYNC  when=c:EDGE1 window=e1e2 goto=FIRST do=clear     # the middle of the sync: a new word
+row scope=FIRST when=c:EDGE1 window=e1e2 goto=BIT                # mid-bit edge of the first data bit
+row scope=BIT   when=bitcnt  goto=CHK                            # 19 samples: the word is complete
+row scope=BIT   when=c:EDGE1 window=e1e2 goto=BIT                # mid-bit edge of the next bit
+row scope=CHK   when=residue goto=WGAP do=push                   # odd parity: push the word
+row scope=CHK   when=residue pol=0 goto=WGAPE                    # wrong parity: no push, ERR pulse
+row scope=WGAP  when=c:EDGE1 window=e1e2 goto=FIRST do=clear     # the next word follows with no gap
+row scope=WGAPE when=c:EDGE1 window=e1e2 goto=FIRST do=clear
