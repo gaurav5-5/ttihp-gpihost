@@ -7,7 +7,9 @@ Pins driven by the host: FRM (active low) and DIN. The chip drives DOUT and IRQ.
 Frame on the pins (N = divider = clocks per bit, host and chip must agree):
   t = 0        FRM falls, DIN idle 0
   t = N        first data bit (LSB first within each byte), one bit every N clocks
-  after the last bit of the last byte, FRM rises (the chip does not look at the rise)
+  after the last bit of the last byte, FRM rises (the chip drops a byte whose last bit it samples with FRM high: FRM must
+  stay low for at least N//2 + 1 clocks of the last bit; this model holds the full N; a frame may start only after FRM was
+  high for max(N, 4) clocks)
   chip answer  after the frame: DOUT idle slot, 8 bits LSB first, trail slot; IRQ pulses one clock
                at the end, 11 bit slots after the chip enters its response state (first slot
                starts on the chip's free-running bit tick, 1..N clocks after entry)

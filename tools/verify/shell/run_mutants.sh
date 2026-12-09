@@ -73,6 +73,19 @@ run_set() {
                 > /dev/null 2>&1 || return 2
             [ "$(timeout 300 "$VVP" "$M/base.vvp" 2>&1 | grep "RESULT:" | tail -n 1)" = "RESULT: 0 errors" ] || return 1
             stack_tbs "$S" || return $? ;;
+        abandon)     # abandoned-frame tests (fast fail), plus the base testbench for the well-formed frames
+            sim_ok -D FASTFAIL "$TB/tb_host_abandon.v" "$S/gp_host_link.v" || return $?
+            sim_ok -D FASTFAIL -D QUICK "$TB/tb_host_glitch.v" "$S/gp_host_link.v" || return $?
+            "$IVERILOG" -g2001 -o "$M/base.vvp" "$TB/tb_host_link.v" "$TB/host_link_o8_wrap.v" "$S/gp_host_link.v" \
+                > /dev/null 2>&1 || return 2
+            [ "$(timeout 300 "$VVP" "$M/base.vvp" 2>&1 | grep "RESULT:" | tail -n 1)" = "RESULT: 0 errors" ] || return 1
+            return 0 ;;
+        holdoff)     # hold-off and FRM_N timing test (fast fail), plus the base testbench for the well-formed frames
+            sim_ok -D FASTFAIL -D QUICK "$TB/tb_host_glitch.v" "$S/gp_host_link.v" || return $?
+            "$IVERILOG" -g2001 -o "$M/base.vvp" "$TB/tb_host_link.v" "$TB/host_link_o8_wrap.v" "$S/gp_host_link.v" \
+                > /dev/null 2>&1 || return 2
+            [ "$(timeout 300 "$VVP" "$M/base.vvp" 2>&1 | grep "RESULT:" | tail -n 1)" = "RESULT: 0 errors" ] || return 1
+            return 0 ;;
         fifo)
             for v in 4 2; do
                 sim_ok -D FD=$v "$TB/tb_stream_fifos.v" "$S/gp_stream_fifos.v" "$S/gp_fifo.v" "$D/ce_lgate.v" \
@@ -196,6 +209,51 @@ P10 @@ gp_pinmat.v @@ pinmat @@ oe_mode[k * 2 +: 2] <= cfg_wdata[6:5]; @@ oe_mod
 FM1 @@ gp_pinmat.v @@ formal @@ uio_out <= ~od & mux_d[7:0]; @@ uio_out <= mux_d[7:0]; @@ (proof) open drain drives 1
 FM2 @@ gp_pinmat.v @@ formal @@ filt <= (h1 & h0 & s2) | (filt & (h1 | h0 | s2)); @@ filt <= (h0 & s2) | (filt & (h0 | s2)); @@ (proof) 2-sample spike filter
 FM3 @@ gp_pinmat.v @@ formal @@ .dq({cfg_wdr[7], cfg_wdr[4:0]}) @@ .dq({1'b0, cfg_wdr[4:0]}) @@ (proof + covers) cfg_od latch fed 0: the proof passes vacuously, the open-drain covers must fail
+AB1 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (1'b0 && receiving && frm_s) begin @@ link never returns to idle after an abandon (bytes are still dropped)
+AB1b @@ gp_host_link.v @@ abandon @@ wire       sample_tick = receiving && (sample_div == 9'd0) && !frm_s; @@ wire       sample_tick = receiving && (sample_div == 9'd0); @@ the byte sampled in the clock the rise reaches the chip is still accepted (cancel window one clock short)
+AB2 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (frm_s) begin @@ FRM_N high also ends the answer in progress (every normal end of frame cuts the response)
+AB3 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && (sample_div == 9'd0)) begin @@ idle only when the sample counter is 0 (a short FRM_N pulse between ticks is missed)
+AB4 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && (bit_idx == 3'd0)) begin @@ idle only between bytes (a cut inside a byte leaves the link receiving)
+AB5 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_d) begin @@ return to idle reads the frame line one clock late
+AB5b @@ gp_host_link.v @@ abandon @@ wire       sample_tick = receiving && (sample_div == 9'd0) && !frm_s; @@ wire       sample_tick = receiving && (sample_div == 9'd0) && !frm_d; @@ byte gate reads the frame line one clock late (cancel window one clock short)
+AB6 @@ gp_host_link.v @@ abandon @@ wire       sample_tick = receiving && (sample_div == 9'd0) && !frm_s; @@ wire       sample_tick = receiving && (sample_div == 9'd0) && !frm_m; @@ byte gate reads the frame line one clock early (cancels a byte that was already sampled)
+AB7 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_OP  ;                                 // abandon: no answer, no IRQ, no write from this byte @@ abandon leaves the link receiving
+AB8 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s) begin mem_we <= (state == ST_DAT) && (bit_idx == 3'd7); @@ the byte at the abandon is still written to memory
+AB9 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_RESP; resp <= 8'h3C; resp_idx <= 4'd0; // abandon: no answer, no IRQ, no write from this byte @@ abandoned frame answered 3C
+AB11 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_IDLE; pin_irq <= 1'b1;        // abandon: no answer, no IRQ, no write from this byte @@ abandoned frame raises the completion IRQ
+AB12 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_IDLE; reg_we <= (reg_addr == 8'h04) && (byte_cnt == 3'd3); // abandon: no answer, no IRQ, no write from this byte @@ the cancelled check byte still writes the register
+AB13 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_IDLE; div_reg <= 8'd7;      // abandon: no answer, no IRQ, no write from this byte @@ abandon corrupts the divider
+RM1 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !((state == ST_HDR || state == ST_CRC) && opcode == 8'h11)) begin @@ no abandon of a BLOCK_READ request (header / header CRC)
+RM2 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !(state == ST_DAT && len_left > 16'd16)) begin @@ no abandon while more than 16 payload bytes are left
+RM3 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && (div_reg < 8'd16)) begin @@ no abandon at dividers >= 16
+RM4 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && frm_d) begin @@ abandon needs FRM_N high for 2 clocks
+RM5 @@ gp_host_link.v @@ abandon @@ crc_acc    <= 16'hFFFF; @@ crc_acc    <= crc_acc; @@ frame CRC not re-initialised at frame start
+RM6 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && (state != ST_CRC)) begin @@ no abandon in the CRC bytes
+RM8 @@ gp_host_link.v @@ abandon @@ mem_we    <= 1'b1;   // mem_addr advances when the pulse is consumed @@ mem_we    <= !frm_m; @@ accepted payload byte dropped when FRM_N rises in the next clock
+RM9 @@ gp_host_link.v @@ abandon @@ reg_we <= 1'b1; @@ reg_we <= !frm_m; @@ accepted checked REG_WRITE dropped when FRM_N rises in the next clock
+RM10 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && (state != ST_OP)) begin @@ no abandon inside the opcode byte
+RN5 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !((state == ST_REG) && (div_reg > 8'd64))) begin @@ no abandon in a register frame at dividers above 64
+RN6 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !((state == ST_REG) && (div_reg > 8'd8))) begin @@ no abandon in a register frame at dividers above 8 (N = 16, 32, 100, 255)
+RN7 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !((state == ST_REG) && (div_reg > 8'd16))) begin @@ no abandon in a register frame at dividers above 16 (N = 32, 100, 255)
+HO1 @@ gp_host_link.v @@ holdoff @@ if (!rst_n)                 hi_cnt <= 8'd0; @@ if (!rst_n)                 hi_cnt <= 8'hFF; @@ hold-off counter resets to 0xFF (no hold-off after reset, a low FRM_N at the release starts a frame)
+HO10 @@ gp_host_link.v @@ holdoff @@ if (!rst_n)                 hi_cnt <= 8'd0; @@ if (!rst_n)                 hi_cnt <= 8'd3; @@ hold-off counter pre-loaded to H-1 = 3 at reset
+HO11 @@ gp_host_link.v @@ holdoff @@ if (!rst_n)                 hi_cnt <= 8'd0; @@ if (!rst_n)                 hi_cnt <= 8'd1; @@ hold-off counter pre-loaded to 1 at reset (a frame 1 clock after the release would be taken)
+HO2 @@ gp_host_link.v @@ holdoff @@ else if (!frm_s)            hi_cnt <= 8'd0; @@ else if (1'b0)               hi_cnt <= 8'd0; @@ hold-off counter not cleared while FRM_N is low (counts frame time as idle time)
+HO3a @@ gp_host_link.v @@ holdoff @@ wire       start_ok = (hi_cnt >= hold_min); @@ wire       start_ok = (hi_cnt > hold_min); @@ hold-off one clock too long (off by one)
+HO3b @@ gp_host_link.v @@ holdoff @@ wire       start_ok = (hi_cnt >= hold_min); @@ wire       start_ok = (hi_cnt >= hold_min - 8'd1); @@ hold-off one clock too short (off by one)
+HO4 @@ gp_host_link.v @@ holdoff @@ else if (hi_cnt != 8'hFF)   hi_cnt <= hi_cnt + 8'd1; @@ else                        hi_cnt <= hi_cnt + 8'd1; @@ hold-off counter wraps instead of saturating (long idle refuses a frame)
+HO4b @@ gp_host_link.v @@ holdoff @@ else if (hi_cnt != 8'hFF)   hi_cnt <= hi_cnt + 8'd1; @@ else if (hi_cnt != 8'h7F)   hi_cnt <= hi_cnt + 8'd1; @@ hold-off counter saturates at 127 (dividers above 127 never start a frame)
+HO5a @@ gp_host_link.v @@ holdoff @@ if (div_reg < 8'd4) hold_min = 8'd4; @@ if (div_reg < 8'd3) hold_min = 8'd4; @@ hold-off floor missing for N = 3 (H = 3 instead of 4)
+HO5b @@ gp_host_link.v @@ holdoff @@ if (div_reg < 8'd4) hold_min = 8'd4; @@ if (div_reg < 8'd5) hold_min = 8'd5; @@ hold-off floor 5 instead of 4
+HO5c @@ gp_host_link.v @@ holdoff @@ if (div_reg < 8'd4) hold_min = 8'd4; @@ if (1'b0) hold_min = 8'd4; @@ hold-off floor of 4 missing (H = N)
+HO5d @@ gp_host_link.v @@ holdoff @@ else                hold_min = div_reg; @@ else                hold_min = {1'b0, div_reg[7:1]}; @@ hold-off is N/2 instead of N
+HO6a @@ gp_host_link.v @@ holdoff @@ if (frm_fall && state == ST_IDLE && start_ok) begin @@ if (frm_fall && state == ST_IDLE && (start_ok || div_reg == 8'd1)) begin @@ hold-off bypassed at N = 1
+HO6b @@ gp_host_link.v @@ holdoff @@ if (frm_fall && state == ST_IDLE && start_ok) begin @@ if (frm_fall && state == ST_IDLE && (start_ok || div_reg > 8'd100)) begin @@ hold-off bypassed at large dividers
+HO6c @@ gp_host_link.v @@ holdoff @@ if (frm_fall && state == ST_IDLE && start_ok) begin @@ if (frm_fall && state == ST_IDLE && (start_ok || last_ok)) begin @@ hold-off bypassed when the last frame was good
+HO6d @@ gp_host_link.v @@ holdoff @@ if (frm_fall && state == ST_IDLE && start_ok) begin @@ if (frm_fall && state == ST_IDLE && (start_ok || crc_err)) begin @@ hold-off bypassed when the last frame had a CRC error
+HO7 @@ gp_host_link.v @@ holdoff @@ else if (!frm_s)            hi_cnt <= 8'd0; @@ else if (!frm_d)            hi_cnt <= 8'd0; @@ hold-off counter clear one clock late
+HO8 @@ gp_host_link.v @@ holdoff @@ reg  [7:0] hi_cnt; @@ reg  [6:0] hi_cnt; @@ hold-off counter 7 bits wide
+HO9 @@ gp_host_link.v @@ holdoff @@ if (frm_fall && state == ST_IDLE && start_ok) begin @@ if (frm_fall && start_ok) begin @@ frame start taken in any state (also during the answer)
 EOF
 
 # ---- loop and summary ----
@@ -246,7 +304,7 @@ open(p, "w").write(s.replace(o, n))' "$M/src/$file" "$old" "$new"
 done
 exec 3<&-
 rm -rf "$M"
-for set in wdr host bridge fifo pinmat formal; do
+for set in wdr host abandon holdoff bridge fifo pinmat formal; do
     echo "set $set: ${s_kill[$set]:-0} killed of ${s_tot[$set]:-0}"
 done
 echo "mutants: $killed killed of $total ($bad not applied or broken)"
