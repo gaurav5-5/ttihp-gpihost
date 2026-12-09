@@ -5,7 +5,8 @@ What it proves, for the GPIHost top in `src/` (module `tt_um_gaurav5_5_gpihost`)
 1. Verilator lint (`-Wall`) of the whole top has no warning, as built and with the 2-word FIFO option (`-GFD=2`).
 2. `test/smoke.trace`, the frame list the cocotb test sends, is exactly what the toolchain in `tools/gpihost` writes
    for the smoke program (`make_smoke_trace.py`: E0 and E2 programs, a one-flip-flop LUT fabric design, pin matrix,
-   E0 to E2 pipe, soft reset, run).
+   E0 to E2 pipe, soft reset, run). The same holds for `test/smoke_e0.trace`, the frames of the test's E0 stage (a
+   UART transmitter on E0 with its line on `uo_out[2]`, three bytes in the E0 TX FIFO).
 3. yosys elaborates the top (`hierarchy -check`, `proc`, `flatten`) with the hand-placed library cells as black boxes
    (`cells_bb.v`).
 4. The elaborated top has 148 hold-delay cells `sg13cmos5l_dlygate4sd3_1` (the latch write-data stages) and one SRAM
