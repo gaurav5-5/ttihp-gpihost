@@ -29,6 +29,26 @@
 // trail 0. A BLOCK_READ answer is its bytes back to back (10 slots each). One slot after the last byte, pin_irq is
 // high for one clock (frame completion). While idle, pin_irq is also high whenever irq_att is (the bridge's masked
 // FIFO/engine attention, optional masked attention when idle); with the reset mask 0 this never happens.
+// Frame timing on FRM_N. H = max(N, 4) clocks:
+//   - A frame ends when FRM_N is high. A byte whose last bit is sampled while the chip sees FRM_N high is dropped and the
+//     link goes back to idle at once: no answer, no completion IRQ, no mem_we / reg_we from that byte. Bytes accepted
+//     before stay committed (BLOCK_LOAD words are written as they arrive). Bit j of a frame is accepted if FRM_N rises no
+//     earlier than floor(N/2) + 1 clocks into it, so at the normal end of a frame FRM_N stays low until the last bit has
+//     been presented for that long (measured by tb_host_glitch.v, section S4).
+//   - A frame start (FRM_N falls) is taken only if the link is idle and FRM_N was high for at least H clocks before the
+//     fall. Otherwise the fall is ignored, and so is the whole frame after it, until FRM_N falls again after a high of H
+//     clocks (a frame is never taken up in the middle). So a high glitch of fewer than H clocks inside a frame abandons it
+//     and the host's remaining bytes are ignored; a glitch of H clocks or more abandons it and then starts a new frame at
+//     its end (the remaining bytes are parsed as a new frame; only a header check before BLOCK_LOAD commits would close it).
+//   - A frame cut before its first data bit (FRM_N low shorter than the first sample point, e.g. a low glitch on an idle
+//     FRM_N) is abandoned like any other: silent, no answer. FRM_N held low with DIN = 0 still decodes as opcode 0x00
+//     and answers F0.
+//   - After an abandon the host keeps FRM_N high for at least H clocks before the next frame. The same after reset: keep
+//     FRM_N high for at least 4 clocks (H at the reset divider 4) after rst_n rises before the first frame, and never hold
+//     FRM_N low across the release of reset (the synchronisers reset to 1, so a low FRM_N would show as a false frame start;
+//     with the counter at 0 it is refused instead). Measured (tb_host_glitch.v S5): the first frame is taken if the pin was
+//     sampled high at 2 or more clock edges after the release and refused entirely if at 1; the 4 clocks of the host rule
+//     leave 2 clocks of margin. Normal frames need nothing: the answer keeps FRM_N high for at least 10 bit periods.
 module gp_host_link (
     input  wire        clk,
     input  wire        rst_n,
@@ -68,6 +88,21 @@ module gp_host_link (
     reg [7:0]  div_reg;
     reg [7:0]  div_cnt;       // 8 bits: it never exceeds div_reg - 1 <= 254
     wire bit_tick = (div_cnt >= (div_reg - 8'd1));
+
+    // ---- hold-off: clocks FRM_N has been high, saturating at 255, set to 0 by reset (so it also holds off a frame
+    //      start right after reset). A frame start is taken only if it reached H = max(div_reg, 4) before the fall ----
+    reg  [7:0] hi_cnt;
+    reg  [7:0] hold_min;
+    always @* begin
+        if (div_reg < 8'd4) hold_min = 8'd4;
+        else                hold_min = div_reg;
+    end
+    wire       start_ok = (hi_cnt >= hold_min);
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)                 hi_cnt <= 8'd0;
+        else if (!frm_s)            hi_cnt <= 8'd0;
+        else if (hi_cnt != 8'hFF)   hi_cnt <= hi_cnt + 8'd1;
+    end
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n)        div_cnt <= 8'd0;
         else if (bit_tick) div_cnt <= 8'd0;
@@ -109,7 +144,7 @@ module gp_host_link (
     reg        rd_pend;       // REG_READ of a bridged register: take reg_rdata in the next clock
 
     wire       receiving   = (state != ST_IDLE) && (state != ST_RESP);
-    wire       sample_tick = receiving && (sample_div == 9'd0);
+    wire       sample_tick = receiving && (sample_div == 9'd0) && !frm_s;   // FRM_N high: the byte is dropped (abandon)
     wire [7:0] rx_byte     = {din_s, shift};
     wire       rx_br       = (rx_byte >= 8'h02) && (rx_byte <= 8'h07);    // bridged register, address byte arriving
     wire       ra_br       = (reg_addr >= 8'h02) && (reg_addr <= 8'h07);  // bridged register, address latched
@@ -162,10 +197,10 @@ module gp_host_link (
                 rd_pend <= 1'b0;
             end
 
-            // no watchdog: a silent host delivering DIN=0 decodes as an all-zero frame (bad opcode -> F0)
+            // no watchdog: FRM_N held low with DIN=0 decodes as an all-zero frame (bad opcode -> F0)
 
             // ---- frame start ----
-            if (frm_fall && state == ST_IDLE) begin
+            if (frm_fall && state == ST_IDLE && start_ok) begin
                 state      <= ST_OP;
                 bit_idx    <= 3'd0;
                 shift      <= 7'd0;
@@ -346,6 +381,11 @@ module gp_host_link (
                         end
                     end
                 endcase
+            end
+
+            // ---- abandoned frame: FRM_N high while a frame is being received ends it, with no answer ----
+            if (receiving && frm_s) begin
+                state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte
             end
         end
     end

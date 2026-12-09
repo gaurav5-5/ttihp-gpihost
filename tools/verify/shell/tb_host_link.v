@@ -156,13 +156,15 @@ module tb_host_link;
         send_byte(8'h02); send_byte(8'h01);
         frm_rise; expect_response(8'h02, "status = crc_err");
 
-        // ---- T6: orphan FRM -> opcode 0x00 -> 0xF0, no memory writes ----
-        $display("T6 orphan FRM decodes as opcode 0x00");
-        wr_count = 0;
-        frm_fall; tick_clk; frm_rise;           // FRM low, DIN held low: frame of 0x00 bytes
-        expect_response(8'hF0, "orphan FRM decodes as opcode 0x00 -> 0xF0");
+        // ---- T6: orphan FRM (one bit period low, no data bit) is abandoned: no answer, status unchanged, no memory writes ----
+        $display("T6 orphan FRM is abandoned");
+        settle;                                  // the answer to the previous frame must be finished (its IRQ pulse is counted below)
+        wr_count = 0; irq_count = 0;
+        frm_fall; tick_clk; frm_rise;           // FRM low for one bit period, DIN held low: no data bit is ever sampled
+        settle;
+        chk(irq_count == 0 && pin_dout === 1'b0 && dut.state === 3'd0, "orphan FRM abandoned: no answer, link idle");
         frm_fall; tick_clk; send_byte(8'h02); send_byte(8'h01);
-        frm_rise; expect_response(8'h00, "status = 0x00 after orphan");
+        frm_rise; expect_response(8'h01, "status still 0x01 after orphan");
         chk(wr_count == 0, "no memory writes after orphan FRM");
 
         // ---- T7: back-to-back frames; read divider twice ----

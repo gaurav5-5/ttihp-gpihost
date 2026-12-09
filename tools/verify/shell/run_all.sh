@@ -3,7 +3,8 @@
 # stream FIFOs (gp_stream_fifos, gp_fifo) and pin matrix (gp_pinmat).
 #   bash tools/verify/shell/run_all.sh [quick]
 # Runs: the base host-link suite (pytest of the Python host model host_model.py, the white-box testbench, 6 co-simulations
-# with exact load-clock counts, the sampling-margin sweep), the Icarus testbenches at every parameter value, the
+# with exact load-clock counts, the sampling-margin sweep), the Icarus testbenches at every parameter value (including
+# the FRM_N abandon and glitch tests of the host link), the
 # pin-matrix formal proof (sby), verilator --lint-only -Wall per module, the yosys pre-synthesis check that the hardening
 # flow runs (read_verilog, hierarchy, proc, check), and the mutation check (run_mutants.sh).
 # "quick" skips the margin sweep and the mutants. Design sources are read from src/ of the repository.
@@ -165,6 +166,10 @@ done
 for fd in 4 2; do
     run_sim "tb_stream_fifos FD=$fd" -D FD=$fd "$TB/tb_stream_fifos.v" "$D/gp_stream_fifos.v" "$D/gp_fifo.v" $CE
 done
+# abandoned frames: every abandon position and phase at N = 4, 1, 2, 3 and a thinned sweep up to N = 255
+run_sim "tb_host_abandon" "$TB/tb_host_abandon.v" "$D/gp_host_link.v"
+# FRM_N glitches inside a frame, orphan frames, the hold-off before a frame start, the FRM_N rise margin at the end of a frame
+run_sim "tb_host_glitch" "$TB/tb_host_glitch.v" "$D/gp_host_link.v"
 
 # ---------------------------------------------------------------- 3. formal (pin matrix: open drain never drives high)
 echo "== formal (sby)"
@@ -227,7 +232,7 @@ done
 
 # ---------------------------------------------------------------- 6. mutants
 if [ "$QUICK" != "quick" ]; then
-    echo "== mutants (about 7 min)"
+    echo "== mutants (about 69 min)"
     bash "$TB/run_mutants.sh" > "$LOG/mutants.log" 2>&1
     rc=$?
     record "mutation check (run_mutants.sh)" "$rc" "$(tail -n 1 "$LOG/mutants.log")"
