@@ -12,8 +12,6 @@ What is here
 How to build
   cd docs/gpihost-tools        (from the repository root)
   ./build.sh build
-  The output directory must be inside the repository (not under /tmp): the LUT mapper stages
-  Yosys files next to bxmap.py, and YoWASP Yosys cannot open them under /tmp.
   build.sh copies tools/gpihost into <output-dir>/snap, computes the SHA-256 table from that copy,
   runs every example, help text, diagnostic and test through gen/gen.py, runs pdflatex three times
   with makeindex, fails on an undefined reference, a tool error or a statement that no longer holds
@@ -35,13 +33,10 @@ How to bump the version
   Add a row for the new version to the revision history in src/front.tex (the current row uses
   the macros from VERSION; turn the previous row into literal text first).
 
-What a v0.2.0 should add
-  - Compare GPIHostOracle with the RTL simulation and document every difference.
-  - Re-describe the tools after the defects of Chapter 12 are fixed (CLI tracebacks, tlu base 0/1,
-    MINSLOT 7/9, unchecked operands, /tmp staging).
-  - The chosen fabric variant (K=16 or K=8), FIFO depth and any 16-slot E2 once the sizing is decided.
+What a v0.3.0 should add
+  - The chosen fabric variant (K=16 or K=8), FIFO depth and final engine configuration once physical sizing is frozen.
   - A worked example for a second protocol class (SPI target with the A6 lookup, I2C with open drain)
     run end to end on the model with pin stimulus, and a host-driver example that reads results.
   - Bit-level host-link timing diagrams (frame strobe, data, answer slots, IRQ) from gen_trace.
   - A fuller index; per-field index entries.
-  - Tool version numbers and file-format versions, once the tools are under version control.
+  - Tool version numbers and file-format versions, once frozen.

@@ -350,6 +350,9 @@ cases = [
     ("lfsr width", 0, "lfsr width=17 poly=0x7\n"),
     ("missing required key", 0, "lfsr poly=0x7\n"),
     ("runlen limit", 0, "runlen limit=16\n"),
+    ("unknown operand key", 0, "ctrl pre=1 bogus=7\n"),
+    ("flag operand out of range", 0, BASE + "slot A timing=T rep=forever\nrow scope=A when=fifo pol=2 goto=A\n"),
+    ("tlu base 0 or 1", 0, "tlu base=0 bytes=\"%s\"\n" % " ".join(["00"] * 256)),
     ("tlu base", 0, "tlu base=4 bytes=\"00\"\n"),
     ("tlu size", 0, "tlu base=2 bytes=\"00 01 02\"\n"),
     ("tlu base 3 with 256 bytes", 0, "tlu base=3 bytes=\"%s\"\n" % " ".join(["00"] * 256)),
@@ -364,10 +367,14 @@ cases = [
     ("unknown wire", 0, "cell X fn=\"a\" a=s9\n"),
     ("cell index", 0, "cell X fn=\"a\" a=s0 at=6\n"),
     ("cell expression syntax", 0, "cell X fn=\"a and\" a=s0\n"),
+    ("cell expression call", 0, "cell X fn=\"int(a)\" a=s0\n"),
+    ("duplicate timing set", 0, "timing T period=8\ntiming T period=10\n"),
+    ("duplicate character", 0, "char hold e0=d1\n"),
     ("duplicate slot", 0, BASE + "slot A timing=T rep=forever\nslot A timing=T rep=forever\n"),
     ("unknown timing set", 0, "slot A timing=Q rep=forever\n"),
     ("unknown character", 0, BASE + "slot A timing=T rep=forever s0=ZZ\n"),
     ("slot too short (MINSLOT)", 0, "timing T period=5\nslot A timing=T\n"),
+    ("lookup target slot < 9 clocks", 0, "timing T period=6\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n"),
     ("rep out of range", 0, BASE + "slot A timing=T rep=32\n"),
     ("unknown next slot", 0, BASE + "slot A timing=T next=B\n"),
     ("start line not allowed", 0, BASE + "slot A timing=T start=residue\n"),
@@ -400,10 +407,9 @@ with open(os.path.join(WORK, "short.pdl"), "w") as fh:
     fh.write("timing T period=5\nslot A timing=T\n")
 r1 = run([PY, os.path.join(ARGS.snap, "gpihost", "gpasm.py"), "short.pdl", "short.cfg"], cwd=WORK, expect=None)
 r2 = run([PY, "-m", "gpihost.cli", "asm", "short.pdl", "-o", "short.cfg"], cwd=WORK, expect=None)
-tb = r2.stderr.strip().splitlines()
 w("cli_err.txt", "$ python3 tools/gpihost/gpasm.py short.pdl short.cfg\n%s(exit status %d)\n\n"
-  "$ python3 -m gpihost.cli asm short.pdl -o short.cfg\nTraceback (most recent call last):\n  ...\n%s\n(exit status %d, %d lines on stderr)\n"
-  % (r1.stderr, r1.returncode, wrap(tb[-1], 90).rstrip(), r2.returncode, len(tb)))
+  "$ python3 -m gpihost.cli asm short.pdl -o short.cfg\n%s(exit status %d)\n"
+  % (r1.stderr, r1.returncode, r2.stderr, r2.returncode))
 
 # ---------------------------------------------------------------- 10. mapper diagnostics (real messages)
 VM = {
@@ -470,11 +476,18 @@ w("bxmap_exists.txt", "$ python3 tools/gpihost/bxmap.py --arch ... --top selxor 
   "%s(exit status %d)\n" % (r3.stderr, r3.returncode))
 
 # ---------------------------------------------------------------- 11. model diagnostics
+def _bad_sram_overlap():
+    m = dict(gpasm.assemble("timing T period=8\nslot A timing=T rep=forever\n", engine_id=0))
+    m[0x301] = 0x5A5A5A5A
+    return gpmodel.pack_bitstream(e0=m)
+
+
 rows = []
 for title, fn in [
     ("block_load_frame(0x10000, b'')", lambda: gpmodel.block_load_frame(0x10000, b"")),
     ("block_read_frame(0, 0x10000)", lambda: gpmodel.block_read_frame(0, 0x10000)),
     ("gen_trace(frame, n=0)", lambda: gpmodel.gen_trace(b"\x02\x00", n=0)),
+    ("pack_bitstream(e0={..., 0x301: ...})", _bad_sram_overlap),
 ]:
     try:
         fn()
@@ -484,22 +497,22 @@ for title, fn in [
     rows.append(r"\texttt{%s} & \texttt{\footnotesize %s} \\" % (tex(title), tex(msg)))
 w("model_diag.tex", "\n".join(rows) + "\n")
 
-# ---------------------------------------------------------------- 12. defect reproductions
+# ---------------------------------------------------------------- 12. resolved-defect checks
 out = io.StringIO()
-t = 'timing T period=8\nslot A timing=T rep=forever\ntlu base=0 bytes="%s"\n' % " ".join(["5a"] * 256)
-m = gpasm.assemble(t, engine_id=0)
-sim = gpmodel.GPIHostOracle(arch_path=ARCH["K16"])
-for f in gpmodel.pack_bitstream(e0=m):
-    sim.apply_host_frame(f)
-out.write("tlu base=0: assembler word 0x301 = 0x%08X; after pack_bitstream and the model, SRAM word 1 = 0x%08X\n"
-          % (m[0x301], sim.sram[1]))
-w("defect_tlu.txt", out.getvalue())
-m = gpasm.assemble("timing T period=6\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n", engine_id=0)
-w("defect_minslot.tex", "accepted (row word 0x%08X)" % m[0x230])
 try:
-    cli.main(["pack", os.path.join(WORK, "nonexist.json"), "-o", os.path.join(WORK, "x.hex")])
-except Exception as e:  # noqa: BLE001
-    w("defect_pack_missing.tex", tex(type(e).__name__))
+    gpasm.assemble('timing T period=9\nslot A timing=T rep=forever\ntlu base=0 bytes="%s"\n' % " ".join(["5a"] * 256), engine_id=0)
+    raise AssertionError("tlu base=0 unexpectedly accepted")
+except gpasm.AsmError as e:
+    out.write("tlu base=0 -> AsmError: %s\n" % e)
+try:
+    gpasm.assemble("timing T period=6\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n", engine_id=0)
+    raise AssertionError("6-clock lookup slot unexpectedly accepted")
+except gpasm.AsmError as e:
+    out.write("6-clock lookup target -> AsmError: %s\n" % e)
+r_miss = run([PY, "-m", "gpihost.cli", "pack", "nonexist.json", "-o", "x.hex"],
+             cwd=WORK, expect=None)
+out.write("cli pack missing.json -> exit %d: %s\n" % (r_miss.returncode, r_miss.stderr.strip()))
+w("resolved_checks.txt", wrap(out.getvalue(), 94))
 
 # ---------------------------------------------------------------- 13. test suite
 TESTS = sorted(os.path.join(snapdir, "tests", f) for f in os.listdir(os.path.join(snapdir, "tests")) if f.startswith("test_"))
@@ -564,7 +577,21 @@ fact("bo0 and bo4 come only from level-0 cells", "sec:placement",
 sig = inspect.signature(bxmap.compile_verilog).parameters
 fact("mapper defaults: 12 tries, 20000 moves, 600 check clocks", "sec:placement",
      sig["tries"].default == 12 and sig["iters"].default == 20000 and sig["verify_cycles"].default == 600)
-fact("gpasm: unknown keys are ignored", "sec:lex", gpasm.assemble("thr 4\nctrl pre=1 bogus=7\n", 0)[0x240] == 1)
+def _raises_asm(src, **kw):
+    try:
+        gpasm.assemble(src, 0, **kw)
+        return False
+    except gpasm.AsmError:
+        return True
+
+
+fact("gpasm: unknown keys raise AsmError", "sec:lex", _raises_asm("thr 4\nctrl pre=1 bogus=7\n"))
+fact("gpasm: tlu base 0 and 1 raise AsmError", "sec:sram",
+     _raises_asm('timing T period=9\nslot A timing=T rep=forever\ntlu base=0 bytes="%s"\n' % " ".join(["00"] * 256)) and
+     _raises_asm('timing T period=9\nslot A timing=T rep=forever\ntlu base=1 bytes="%s"\n' % " ".join(["00"] * 256)))
+fact("gpasm: lookup target slot < 9 clocks raises AsmError", "sec:minslot",
+     _raises_asm("timing T period=8\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n") and
+     not _raises_asm("timing T period=9\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n"))
 REFKIND = {"tab": "Table", "fig": "Figure", "sec": "Section"}
 rows = [r"%d & %s & %s~\ref{%s} & %s \\" % (i + 1, tex(d), REFKIND[r.split(":")[0]], r, "holds" if ok else r"\textbf{FAILS}") for i, (d, r, ok) in enumerate(FACTS)]
 w("facts.tex", "\n".join(rows) + "\n")

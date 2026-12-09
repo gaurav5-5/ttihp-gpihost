@@ -75,8 +75,8 @@ the two register writes that reset and start the blocks. The host sends the fram
   length (Section~\ref{sec:minslot}). It does not simulate the program.
 \item The mapper checks that the netlist fits the fabric (cells, levels, lanes, outputs) and then simulates the
   configured fabric against the netlist for 600 random clocks; any mismatch is an error.
-\item The packer orders the frames by the host rules (Section~\ref{sec:hostrules}). It checks nothing about the
-  word maps it is given.
-\item The cycle model executes frames and clocks; it is a reference written from the RTL but not yet compared
-  with it (Section~\ref{sec:modelscope}).
+\item The packer orders the frames by the host rules (Section~\ref{sec:hostrules}) and refuses raw SRAM words that
+  overlap E0 or E1 slot low words (\hex{300}--\hex{37F}).
+\item The cycle model executes frames and clocks; it matches the RTL simulation clock by clock across the protocol
+  verification suite (\file{tools/\allowbreak{}verify/\allowbreak{}protocols/\allowbreak{}}) within the scope of Section~\ref{sec:modelscope}.
 \end{itemize}

@@ -3,10 +3,11 @@
 
 Compiles readable timing sets, waveform characters, programmable condition cells, slots, reaction rows,
 and A6 SRAM lookup tables into full zero-padded engine configuration word maps.
-Enforces MINSLOT statically (>= 6/7/9 clocks for SRAM-backed E0/E1 on non-forever slots; >= 1 clock for E2)
-and omits legacy 0x24C run writes (run_ctrl is driven via checked REG_WRITE 0x03 per Host Rule 3).
+Enforces MINSLOT statically (>= 6 clocks alone, >= 7 clocks dual-SRAM, >= 9 clocks on non-forever A6 lookup target slots
+for SRAM-backed E0/E1; >= 1 clock for E2) and omits legacy 0x24C run writes (run_ctrl is driven via checked REG_WRITE 0x03).
 """
 import argparse
+import ast
 import os
 import re
 import sys
@@ -18,7 +19,8 @@ for _i in range(4):
     WIRES["s%d" % _i] = _i
     WIRES["r%d" % _i] = 4 + _i
     WIRES["f%d" % _i] = 8 + _i
-WIRES.update({"match": 12, "fail": 13, "peer": 14, "run": 15})
+# Wire 15 is the legacy base run-length hit line (tied to 0 in hardware when A2 is active); kept under both names.
+WIRES.update({"match": 12, "fail": 13, "peer": 14, "run": 15, "zero": 15})
 LINES_BASE = {"rep_done": 0, "bitcnt": 1, "fifo": 2, "match": 3}
 LINES_A5 = {"residue": 10, "err": 11, "match2": 12, "flag0": 13, "fail": 14, "peer": 15}
 START = {"always": 0, "bitcnt": 1, "fifo": 2, "match": 3}
@@ -34,20 +36,94 @@ def _kv(tokens):
         if "=" not in t:
             raise AsmError("expected key=value, got %r" % t)
         k, v = t.split("=", 1)
+        if k in out:
+            raise AsmError("duplicate key %r" % k)
         out[k] = v
     return out
+
+
+def _check_keys(cmd, d, allowed, required=()):
+    bad = set(d) - set(allowed)
+    if bad:
+        raise AsmError("unknown key(s) for %s: %s" % (cmd, ", ".join(sorted(bad))))
+    for req in required:
+        if req not in d:
+            raise AsmError("%s missing required key %r" % (cmd, req))
 
 
 def _num(v):
     return int(v, 0)
 
 
+def _bit_flag(name, v):
+    n = _num(v)
+    if n not in (0, 1):
+        raise AsmError("%s must be 0 or 1 (got %d)" % (name, n))
+    return n
+
+
 def _split_line(line):
     return re.findall(r'(?:[^\s"]|"[^"]*")+', line)
 
 
+def _eval_bool_ast(node, env):
+    if isinstance(node, ast.Expression):
+        return bool(_eval_bool_ast(node.body, env))
+    if isinstance(node, ast.Name):
+        if node.id in env:
+            return int(bool(env[node.id]))
+        raise AsmError("unknown variable %r in cell fn (allowed: a, b, c, d)" % node.id)
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or (isinstance(node.value, int) and node.value in (0, 1)):
+            return int(bool(node.value))
+        raise AsmError("invalid constant %r in cell fn (allowed: 0, 1, True, False)" % (node.value,))
+    if isinstance(node, ast.BoolOp):
+        vals = [bool(_eval_bool_ast(v, env)) for v in node.values]
+        if isinstance(node.op, ast.And):
+            return int(all(vals))
+        if isinstance(node.op, ast.Or):
+            return int(any(vals))
+    if isinstance(node, ast.UnaryOp):
+        val = int(bool(_eval_bool_ast(node.operand, env)))
+        if isinstance(node.op, (ast.Not, ast.Invert)):
+            return 1 - val
+    if isinstance(node, ast.BinOp):
+        lhs = int(bool(_eval_bool_ast(node.left, env)))
+        rhs = int(bool(_eval_bool_ast(node.right, env)))
+        if isinstance(node.op, ast.BitAnd):
+            return lhs & rhs
+        if isinstance(node.op, ast.BitOr):
+            return lhs | rhs
+        if isinstance(node.op, ast.BitXor):
+            return lhs ^ rhs
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and len(node.comparators) == 1:
+        lhs = int(bool(_eval_bool_ast(node.left, env)))
+        rhs = int(bool(_eval_bool_ast(node.comparators[0], env)))
+        if isinstance(node.ops[0], ast.Eq):
+            return int(lhs == rhs)
+        if isinstance(node.ops[0], ast.NotEq):
+            return int(lhs != rhs)
+    if isinstance(node, ast.IfExp):
+        return _eval_bool_ast(node.body, env) if _eval_bool_ast(node.test, env) else _eval_bool_ast(node.orelse, env)
+    raise AsmError("unsupported construct %s in cell fn" % type(node).__name__)
+
+
+def eval_cell_expr(expr):
+    """Compile a 4-input boolean cell expression via safe AST parsing and return its 16-bit truth table."""
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        raise AsmError("invalid cell fn syntax %r: %s" % (expr, exc.msg)) from exc
+    tt = 0
+    for idx in range(16):
+        env = {"a": bool(idx & 1), "b": bool(idx & 2), "c": bool(idx & 4), "d": bool(idx & 8)}
+        if _eval_bool_ast(tree, env):
+            tt |= 1 << idx
+    return tt
+
+
 class Assembler:
-    def __init__(self, engine_id=0, sa=None, adds=None, minslot=None, base_dir=None):
+    def __init__(self, engine_id=0, sa=None, adds=None, minslot=None, base_dir=None, dual_sram=False):
         if engine_id not in (0, 1, 2):
             raise AsmError("engine_id must be 0, 1, or 2 (got %r)" % (engine_id,))
         self.engine_id = engine_id
@@ -58,7 +134,13 @@ class Assembler:
             self.adds = set(adds)
         if engine_id == 2 and 6 in self.adds:
             raise AsmError("E2 (local-latch engine) has A6=0 and cannot enable A6 lookup")
-        self.minslot = (6 if engine_id in (0, 1) else 1) if minslot is None else minslot
+        if engine_id not in (0, 1):
+            default_ms = 1
+        elif dual_sram:
+            default_ms = 7
+        else:
+            default_ms = 6
+        self.minslot = default_ms if minslot is None else minslot
         self.base_dir = base_dir or "."
         self.pre = 0
         self.timing = {}
@@ -72,6 +154,7 @@ class Assembler:
         self.rows = []
         self.reg_writes = {}
         self.raw_sram = {}
+        self.slot_clocks1 = {}
 
     def need(self, a, what):
         if a not in self.adds:
@@ -104,15 +187,20 @@ class Assembler:
             tok = _split_line(line)
             cmd = tok[0]
             try:
+                if cmd in ("timing", "char", "cell", "slot") and len(tok) < 2:
+                    raise AsmError("%s needs a name" % cmd)
                 if cmd == "ctrl":
                     d = _kv(tok[1:])
+                    _check_keys(cmd, d, ("pre", "msb"))
                     pre = _num(d.get("pre", "0"))
-                    msb = _num(d.get("msb", "0"))
-                    if not 0 <= pre <= 4095 or msb not in (0, 1):
+                    msb = _bit_flag("ctrl msb", d.get("msb", "0"))
+                    if not 0 <= pre <= 4095:
                         raise AsmError("ctrl pre 0..4095, msb 0..1")
                     self.pre = pre
                     self.reg_writes[0x240] = pre | (msb << 12)
                 elif cmd == "thr":
+                    if len(tok) != 2:
+                        raise AsmError("thr expects one numeric operand")
                     val = _num(tok[1])
                     if not 0 <= val <= 63:
                         raise AsmError("thr 0..63")
@@ -121,22 +209,26 @@ class Assembler:
                     if cmd == "match2":
                         self.need(4, "match2")
                     d = _kv(tok[1:])
+                    _check_keys(cmd, d, ("value", "mask"), required=("value", "mask"))
                     base = 0x242 if cmd == "match1" else 0x244
                     self.reg_writes[base] = _num(d["value"]) & 0xFFFFFFFF
                     self.reg_writes[base + 1] = _num(d["mask"]) & 0xFFFFFFFF
                 elif cmd == "lfsr":
                     d = _kv(tok[1:])
+                    _check_keys(cmd, d, ("width", "poly", "init", "residue", "msb"), required=("width", "poly"))
                     w = _num(d["width"])
                     if not 0 <= w <= 16:
                         raise AsmError("lfsr width must be 0..16")
+                    msb = _bit_flag("lfsr msb", d.get("msb", "0"))
                     self.reg_writes[0x246] = _num(d["poly"]) & 0xFFFF
                     self.reg_writes[0x247] = _num(d.get("init", "0")) & 0xFFFF
                     self.reg_writes[0x248] = _num(d.get("residue", "0")) & 0xFFFF
-                    self.reg_writes[0x249] = w | (_num(d.get("msb", "0")) << 6)
+                    self.reg_writes[0x249] = w | (msb << 6)
                 elif cmd == "runlen":
                     d = _kv(tok[1:])
+                    _check_keys(cmd, d, ("limit", "ones"), required=("limit",))
                     lim = _num(d["limit"])
-                    ones = _num(d.get("ones", "0"))
+                    ones = _bit_flag("runlen ones", d.get("ones", "0"))
                     if 2 in self.adds:
                         if not 0 <= lim <= 15:
                             raise AsmError("limit 0..15")
@@ -149,8 +241,9 @@ class Assembler:
                         self.reg_writes[0x24A] = lim
                 elif cmd == "mode":
                     d = _kv(tok[1:])
-                    nr = _num(d.get("nrzi", "0"))
-                    rs = _num(d.get("rxsrc", "0"))
+                    _check_keys(cmd, d, ("nrzi", "rxsrc"))
+                    nr = _bit_flag("mode nrzi", d.get("nrzi", "0"))
+                    rs = _bit_flag("mode rxsrc", d.get("rxsrc", "0"))
                     if nr:
                         self.need(2, "nrzi")
                     if rs:
@@ -159,9 +252,17 @@ class Assembler:
                 elif cmd == "tlu":
                     self.need(6, "tlu")
                     d = _kv(tok[1:])
+                    _check_keys(cmd, d, ("base", "bytes", "file"), required=("base",))
                     base = _num(d["base"])
                     if not 0 <= base <= 3:
                         raise AsmError("tlu base must be 0..3")
+                    if base in (0, 1):
+                        raise AsmError(
+                            "tlu base=%d overlaps E%d slot words %d..%d in sram0; use base=2 (256 bytes) or base=3 (128 bytes)"
+                            % (base, base, base * 64, base * 64 + 63)
+                        )
+                    if "bytes" in d and "file" in d:
+                        raise AsmError("tlu cannot specify both file= and bytes=")
                     if "bytes" in d:
                         raw_bytes = [int(x, 16) for x in d["bytes"].strip('"').split()]
                     elif "file" in d:
@@ -171,14 +272,18 @@ class Assembler:
                         with open(fpath) as fh:
                             raw_bytes = [int(x, 16) for x in fh.read().split()]
                     else:
-                        raise AsmError("tlu needs file=... or bytes=\"...\"")
+                        raise AsmError('tlu needs file=... or bytes="..."')
+                    for x in raw_bytes:
+                        if not 0 <= x <= 0xFF:
+                            raise AsmError("tlu byte value %X is outside 00..FF" % x)
                     if base == 3 and len(raw_bytes) == 128:
-                        # Secondary 128-byte table at sram0[224..255] (avoids E0/E1 packed next words 192..223)
                         start_word = 0x3E0
                         nwords = 32
                     elif len(raw_bytes) == 256:
                         if base == 3:
-                            raise AsmError("tlu base=3 with 256 bytes collides with E0/E1 next pointers at 192..223; use base=2 (256B) or base=3 with 128 bytes")
+                            raise AsmError(
+                                "tlu base=3 with 256 bytes collides with E0/E1 next pointers at 192..223; use base=2 (256B) or base=3 with 128 bytes"
+                            )
                         start_word = 0x300 + base * 64
                         nwords = 64
                     else:
@@ -194,7 +299,10 @@ class Assembler:
                         self.raw_sram[start_word + w] = word
                 elif cmd == "timing":
                     name = tok[1]
+                    if name in self.timing:
+                        raise AsmError("duplicate timing %r" % name)
                     d = _kv(tok[2:])
+                    _check_keys(cmd, d, ("period", "e1", "e2", "e3", "ps"), required=("period",))
                     per = _num(d["period"])
                     if not 1 <= per <= 64:
                         raise AsmError("period must be 1..64 slices")
@@ -209,7 +317,10 @@ class Assembler:
                     self.timing_meta[name] = (per, ps)
                 elif cmd == "char":
                     name = tok[1]
+                    if name in self.chars:
+                        raise AsmError("duplicate char %r" % name)
                     d = _kv(tok[2:])
+                    _check_keys(cmd, d, ("e0", "e1", "e2", "e3"))
                     acts = tuple(ACT[d.get("e%d" % i, "hold")] for i in range(4))
                     if len(self.char_list) >= 24:
                         raise AsmError("more than 24 characters")
@@ -217,14 +328,13 @@ class Assembler:
                     self.char_list.append(acts)
                 elif cmd == "cell":
                     name = tok[1]
+                    if name in self.cells:
+                        raise AsmError("duplicate cell %r" % name)
                     d = _kv(tok[2:])
+                    _check_keys(cmd, d, ("fn", "a", "b", "c", "d", "at"), required=("fn",))
                     fn = d["fn"].strip('"')
                     sel = [WIRES[d.get(k, "s0")] for k in "abcd"]
-                    tt = 0
-                    for idx in range(16):
-                        env = {"a": bool(idx & 1), "b": bool(idx & 2), "c": bool(idx & 4), "d": bool(idx & 8)}
-                        if eval(fn, {"__builtins__": {}}, env):
-                            tt |= 1 << idx
+                    tt = eval_cell_expr(fn)
                     limit = 6 if 5 in self.adds else 4
                     if "at" in d:
                         idx = _num(d["at"])
@@ -232,17 +342,21 @@ class Assembler:
                         idx = 0
                         while idx in self.cell_list:
                             idx += 1
-                    if idx >= limit or idx in self.cell_list:
+                    if not 0 <= idx < limit or idx in self.cell_list:
                         raise AsmError("condition cell %d not available (limit %d)" % (idx, limit))
                     self.cells[name] = idx
                     self.cell_list[idx] = tt | (sel[0] << 16) | (sel[1] << 20) | (sel[2] << 24) | (sel[3] << 28)
                 elif cmd == "slot":
-                    pending_slots.append((ln, tok[1], _kv(tok[2:])))
+                    d = _kv(tok[2:])
+                    _check_keys(cmd, d, ("timing", "s0", "s1", "s2", "s3", "start", "rep", "next"), required=("timing",))
+                    pending_slots.append((ln, tok[1], d))
                     if tok[1] in self.slot_idx:
                         raise AsmError("duplicate slot %r" % tok[1])
                     self.slot_idx[tok[1]] = len(self.slot_idx)
                 elif cmd == "row":
-                    pending_rows.append((ln, _kv(tok[1:])))
+                    d = _kv(tok[1:])
+                    _check_keys(cmd, d, ("scope", "when", "pol", "goto", "do", "window"), required=("scope", "when", "goto"))
+                    pending_rows.append((ln, d))
                 else:
                     raise AsmError("unknown statement %r" % cmd)
             except (AsmError, KeyError, ValueError) as ex:
@@ -274,6 +388,8 @@ class Assembler:
         if start > 7:
             raise AsmError("start line must be one of lines 1..7")
         rep = d.get("rep", "0")
+        clocks = None
+        self.slot_clocks1[name] = per * (self.pre + 1) * (1 << (2 * ps))
         if rep == "forever":
             rm, rp = 1, 0
         else:
@@ -288,7 +404,7 @@ class Assembler:
                 )
         nxt = self.slot_idx[d.get("next", name)]
         lo = ch[0] | (ch[1] << 5) | (ch[2] << 10) | (ch[3] << 15) | (t << 20) | (start << 23) | (rp << 26) | (rm << 31)
-        self.slots.append((name, lo, nxt, rm == 1))
+        self.slots.append((name, lo, nxt, rm == 1, clocks))
 
     def add_row(self, d):
         sa = self.sa
@@ -298,19 +414,33 @@ class Assembler:
         anyb = 1 if scope == "any" else 0
         sc = 0 if anyb else self.slot_idx[scope]
         cond = self.line_code(d["when"], False)
-        pol = _num(d.get("pol", "1"))
+        pol = _bit_flag("row pol", d.get("pol", "1"))
         tgt = self.slot_idx[d["goto"]]
         act = SIDE[d.get("do", "none")]
         if act == 7:
             self.need(4, "do=reseed")
+        if act == 4:
+            # the target slot takes its repeat count from RX[4:0], which can be 0: it must be long enough with one period
+            tgt_name, _lo, _nxt, tgt_forever, _clocks = self.slots[tgt]
+            if not tgt_forever and self.slot_clocks1[tgt_name] < self.minslot:
+                raise AsmError(
+                    "loadrep target slot %r lasts %d clocks when the loaded repeat count is 0 (< MINSLOT=%d on E%d; "
+                    "use rep=forever or increase period/pre/ps)"
+                    % (tgt_name, self.slot_clocks1[tgt_name], self.minslot, self.engine_id)
+                )
         a6bit = 0
         if act == 8:
             self.need(6, "do=lookup")
             act = 0
             a6bit = 1
-            # Spec 5.4: A6 lookup slot must allow >= 9 clocks before lookup byte is used if non-forever
-            if not anyb and not self.slots[sc][3]:
-                pass
+            # A6 lookup steals SRAM port priority right as target slot begins; non-forever target slot needs >= 9 clocks
+            tgt_name, _lo, _nxt, tgt_forever, tgt_clocks = self.slots[tgt]
+            req_lk = max(self.minslot, 9)
+            if not tgt_forever and tgt_clocks is not None and tgt_clocks < req_lk:
+                raise AsmError(
+                    "lookup target slot %r lasts %d clocks (< MINSLOT=%d for A6 lookup on E%d; use rep=forever or >= %d clocks)"
+                    % (tgt_name, tgt_clocks, req_lk, self.engine_id, req_lk)
+                )
         win = {"": 0, "before1": 1, "e1e2": 2, "after2": 3}[d.get("window", "")]
         if win:
             self.need(1, "window")
@@ -354,7 +484,7 @@ class Assembler:
             wmap[addr] = val & 0xFFFFFFFF
         for addr, val in self.reg_writes.items():
             wmap[addr] = val & 0xFFFFFFFF
-        for i, (_, lo, nxt, _) in enumerate(self.slots):
+        for i, (_, lo, nxt, _, _) in enumerate(self.slots):
             wmap[i] = lo & 0xFFFFFFFF
             wmap[0x100 + i] = nxt & ((1 << self.sa) - 1)
         for i, acts in enumerate(self.char_list):
@@ -368,9 +498,9 @@ class Assembler:
         return wmap
 
 
-def assemble(src_text, engine_id=0, sa=None, minslot=None, base_dir=None, full_image=True):
+def assemble(src_text, engine_id=0, sa=None, minslot=None, base_dir=None, full_image=True, dual_sram=False):
     """Assemble .pdl/.tbl text for engine_id (0, 1, or 2) and return dict[word_offset, uint32]."""
-    asm = Assembler(engine_id=engine_id, sa=sa, minslot=minslot, base_dir=base_dir)
+    asm = Assembler(engine_id=engine_id, sa=sa, minslot=minslot, base_dir=base_dir, dual_sram=dual_sram)
     asm.parse(src_text)
     return asm.build_map(full_image=full_image)
 
@@ -382,6 +512,7 @@ def main(argv=None):
     ap.add_argument("--engine", type=int, default=0, choices=(0, 1, 2))
     ap.add_argument("--sa", type=int, default=None)
     ap.add_argument("--minslot", type=int, default=None)
+    ap.add_argument("--dual-sram", action="store_true", help="Enforce MINSLOT=7 for concurrent E0+E1 SRAM operation")
     ap.add_argument("--sparse", action="store_true", help="Emit only explicitly written words")
     args = ap.parse_args(argv)
     with open(args.src) as f:
@@ -393,6 +524,7 @@ def main(argv=None):
         minslot=args.minslot,
         base_dir=os.path.dirname(os.path.abspath(args.src)),
         full_image=not args.sparse,
+        dual_sram=args.dual_sram,
     )
     with open(args.out, "w") as f:
         for addr in sorted(wmap):
@@ -403,6 +535,6 @@ def main(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except AsmError as exc:
+    except (AsmError, OSError) as exc:
         sys.stderr.write("gpasm: %s\n" % exc)
         sys.exit(1)

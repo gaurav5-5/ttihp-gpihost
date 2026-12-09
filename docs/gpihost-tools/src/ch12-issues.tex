@@ -2,7 +2,9 @@
 
 \section{Limitations}
 \begin{itemize}
-\item The assembler checks one MINSLOT value per engine and no interaction between E0 and E1.
+\item The assembler checks MINSLOT per engine (6 clocks default on E0/E1, 7 with \code{--dual-sram}, 9 on
+  non-forever target slots of \code{do=lookup} rows); it does not check a multi-program manifest automatically
+  unless \code{dual\_sram} is enabled.
 \item The mapper supports one clock, rising-edge flip-flops with an asynchronous active-low reset, and designs of
   up to 16 cells and 4 LUT levels.
 \item The packer produces a first load of stopped blocks only. There is no tool for reconfiguring a running chip,
@@ -14,73 +16,62 @@
 \begin{itemize}
 \item A version number of the tools and a file format version for \file{.cfg}, \file{.bcfg} and manifests:
   \NYD. The snapshot checksums stand in for it.
-\item Which fabric variant (K = 16 or K = 8) and which FIFO depth the chip will have: \NYD; the physical sizing was
-  still running. The tools support both fabric variants; the model's FIFO depth is a parameter (default 4).
+\item Which fabric variant (K = 16 or K = 8), FIFO depth and engine mix the final chip layout will freeze: \NYD.
+  The tools support both fabric variants; the model's FIFO depth is a parameter (default 4).
 \item The fabric's timing fallback (D = 3) and a 16-slot E2: \NYD{} in the
   tools.
 \item Electrical and timing characteristics of the pins and the host link: outside this manual and \NYD.
 \end{itemize}
 
-\section{Disagreements between tools and hardware}\label{sec:disagree}
-\begin{enumerate}
-\item \textbf{MINSLOT 7 and 9.} The docstring of \file{gpasm.py} says
-  the assembler enforces 6/7/9 clocks on E0/E1. The code enforces only one limit (default 6); the lookup case is an
-  empty branch. Reproduction: \code{timing T period=6 /\allowbreak{} slot A timing=T next=A /\allowbreak{} row scope=A when=bitcnt goto=A
-  do=lookup} on E0 is \input{defect_minslot.tex}.
-\item \textbf{Event-bus wire 15.} The source language calls it \code{run}; the hardware header defines it as the
-  base run-length hit, tied to 0 with A2 (all engines). The model leaves it 0.
-\item \textbf{Lookup timing.} The hardware loads the TX register two clocks after the SRAM grants the lookup; the
-  model loads it in the clock of the row (Section~\ref{sec:modelscope}).
-\item \textbf{Soft reset and busy.} The hardware runs a restart sequence and reports busy; the model resets at once
-  and reads busy as 0. Host rules 6 and 7 cannot be exercised on the model.
-\item \textbf{Docstring of \file{gpmodel.py}} lists 8 host rules; the hardware needs 10 (telemetry tearing and
-  the busy wait after a stop are missing). This manual lists all 10 (Section~\ref{sec:hostrules}).
-\end{enumerate}
+\section{Language notes and resolved disagreements}\label{sec:disagree}
+\begin{itemize}
+\item \textbf{Event-bus wire 15.} The source language retains the wire name \code{run}; the hardware header defines
+  it as the base run-length hit, tied to 0 whenever A2 is enabled (all engines by default). Both hardware and
+  \file{gpmodel.py} keep wire 15 at 0.
+\item \textbf{Resolved in v0.2.0.} The v0.1.0 disagreements on MINSLOT 7/9 enforcement, the 2-clock-after-grant A6
+  lookup pipeline, \code{do=clear} de-stuffing reset, running soft-reset / stop-resync \code{busy} reporting, and
+  the ten host rules in \file{gpmodel.py} are resolved and verified against the RTL.
+\end{itemize}
 
-\section{Defects}\label{sec:defects}
-Each defect has a reproduction; those marked ``generated'' ran during the build.
+\section{Defects resolved in v0.2.0}\label{sec:defects}
+All ten defects recorded in v0.1.0 have been resolved and locked down by automated tests (generated checks below):
+\Listing{resolved_checks.txt}{generated: resolved-defect checks}
 \begin{enumerate}
-\item \textbf{\code{tlu base=0} or \code{base=1} tables are destroyed.} The assembler accepts them, but the table
-  lies on the SRAM words of E0's (E1's) slots, and the full image written after it zeroes them (generated):
-  \Listing{defect_tlu.txt}{generated}
-  Fix: refuse base 0 and 1 in the assembler, or exclude the overlapped slot words.
-\item \textbf{The command line prints tracebacks.} \code{gpihost.cli} does not catch \code{AsmError},
-  \code{MapError} or file errors (Chapter~\ref{ch:diag}). Fix: catch them in \code{cli.main} and print one line.
-\item \textbf{The mapper fails when \file{bxmap.py} lives under \file{/\allowbreak{}tmp}.} YoWASP Yosys cannot open its script in
-  the staging directory created next to \file{bxmap.py}; the error is \code{yosys failed, see .../\allowbreak{}yosys.log} with
-  \code{Can't open script file}. Found when this build first ran the tools from a copy under \file{/\allowbreak{}tmp}; the build
-  now keeps its copy inside the repository.
-\item \textbf{The mapper writes into the tool directory.} Every run creates (and removes) \file{.yosys\_map\_*} and
-  \file{.bxwork\_*} directories next to \file{bxmap.py}; a read-only installation cannot map.
-\item \textbf{Cell expressions run through \code{eval}.} \code{fn=} text is evaluated as Python with built-ins
-  removed; this is not a sandbox, and a syntax error escapes as \code{SyntaxError} (Table~\ref{tab:asmdiag}).
-\item \textbf{Name redefinition is silent.} A second \code{timing}, \code{char} or \code{cell} with the same name
-  gets a new index without a message; a second \code{timing} with a used name leaves a hole in the timing sets.
-\item \textbf{Unchecked operands.} \code{lfsr msb=}, \code{runlen ones=} (with A2) and \code{row pol=} are not
-  range-checked; a value above 1 spills into higher bits (for \code{pol}, into \code{cond}). Unknown keys are ignored, so a misspelt key
-  (\code{perod=8}) is silently dropped.
-\item \textbf{Manifest \code{run\_mask} must be an integer}, while every other numeric manifest value may be a
-  string; a string raises \code{TypeError} in \code{pack\_bitstream}.
-\item \textbf{Two different output formats.} \code{gpihost.cli bxmap} writes upper-case hex lines; \file{bxmap.py}
-  writes lower-case \file{config.bcfg}. Both parse the same, but files differ byte by byte.
-\item \textbf{Running the modules with \code{python3 -m}.} \code{python3 -m gpihost.gpasm} and
-  \code{-m gpihost.bxmap} print a \code{RuntimeWarning} (the package imports them first). Run the files as scripts.
+\item \textbf{\code{tlu base=0} and \code{base=1} refused.} Both \file{gpasm.py} and \code{pack\_bitstream} reject
+  table or raw SRAM writes that overlap E0/E1 slot low words (\hex{300}--\hex{37F}).
+\item \textbf{Clean one-line CLI errors.} \code{gpihost.cli} catches tool, JSON, value and file errors, prints
+  \code{gpihost: MESSAGE} to standard error, and exits with status 1 without a traceback.
+\item \textbf{\file{/\allowbreak{}tmp}-safe and read-only-safe Yosys staging.} \file{bxmap.py} stages temporary
+  files in a writable directory outside \file{/\allowbreak{}tmp} and outside read-only package directories, and
+  also locates \code{yowasp-yosys} beside the active Python interpreter.
+\item \textbf{Safe AST \code{cell fn=} evaluator.} Boolean cell expressions are evaluated via \code{ast.parse}
+  without \code{eval}, reporting syntax or disallowed-construct errors as \code{AsmError} with line numbers.
+\item \textbf{Strict name, key and flag checks.} Redefining \code{timing}, \code{char} (including \code{hold}) or
+  \code{cell}, passing unknown \code{key=value} operands, or passing values outside \code{0..1} to \code{pol},
+  \code{msb}, \code{ones}, \code{nrzi} or \code{rxsrc} raises \code{AsmError}.
+\item \textbf{Consistent CLI and manifest options.} \code{gpihost.cli asm} exposes \code{--minslot},
+  \code{--dual-sram} and \code{--sparse}; manifests accept string \code{run\_mask}; \file{bxmap.py} and
+  \code{gpihost.cli bxmap} write identical upper-case hex lines; and \code{python3 -m gpihost.gpasm} /
+  \code{gpihost.bxmap} run without \code{RuntimeWarning}.
 \end{enumerate}
 
 \section{Test status}\label{sec:tests}
 The build runs the tool tests on the snapshot: \textbf{\input{pytest_summary.tex}}, \input{pytest_count.tex} tests:
 \Listing{pytest_names.txt}{generated: collected tests}
 
-\paragraph{Covered.} MINSLOT accept/refuse on E0, E1, E2; a full image's word set; the A6 table word packing and
-its refusal on E2; the four LUT benchmarks and two small designs on both fabric variants; refusal of a K=16-only
-net on K=8; \code{REG\_WRITE} check byte; \code{BLOCK\_LOAD}/\code{BLOCK\_READ} CRC; the status decoder; the
-packer's soft-reset-then-run order; the model running a 1-clock E2 program; a pipe from E0 to E2 with a status read
-and a pop.
+\paragraph{Covered.} MINSLOT 6/7/9 accept/refuse on E0, E1, E2 (including \code{do=lookup} target slots and
+\code{dual\_sram}); a full image's word set; A6 table packing, \code{base=0/1} refusal and raw SRAM overlap guards;
+AST \code{cell fn=} evaluation and rejection of arbitrary calls; duplicate-name, unknown-key and 0/1 flag checks;
+the four LUT benchmarks and two small designs on both fabric variants; read-only \file{/\allowbreak{}tmp} package
+staging; upper-case \file{.bcfg} parity; CLI error formatting, \code{--minslot}, \code{--sparse}, string
+\code{run\_mask} and \code{python3 -m} warning-free execution; \code{REG\_WRITE} check byte,
+\code{BLOCK\_LOAD}/\code{BLOCK\_READ} CRC, status decoding, soft-reset \code{busy} sequencing, \code{do=clear}
+run-length de-stuffing reset, and the 2-clock-after-grant A6 lookup pipeline in \code{GPIHostOracle} (plus
+clock-by-clock RTL comparison across ten protocol scenarios in \file{tools/\allowbreak{}verify/\allowbreak{}protocols/\allowbreak{}}).
 
-\paragraph{Not covered by any test.} Most assembler error paths (this manual's diagnostics table is the only run of
-them); condition cells, windows, NRZI, run-length removal, the LFSR, match registers in the model; any comparison
-of the model with the RTL; the pin matrix open-drain and output-enable modes in the model; \code{gen\_trace}; the
-command lines \code{asm} and \code{bxmap}; placement failure and LUT replication in the mapper; \code{tlu file=}.
+\paragraph{Not covered in the unit suite.} Bit-level host-frame reception on \code{GPIHostOracle} (tested on the
+RTL shell suite instead); placement-failure diagnostics in the unit tests (exercised by this manual's diagnostic
+table); \code{tlu file=} external file loading.
 
 \section{How the facts in this manual were checked}\label{sec:verified}
 Field layouts were read in the headers of \file{ce\_core.v}, \file{gp\_cfg\_bridge.v} and \file{ce\_slotsram.v} and

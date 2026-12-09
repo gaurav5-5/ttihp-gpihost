@@ -25,8 +25,7 @@ running that snapshot when this document was built.\par}
 \chapter*{Notice of Status}
 \markboth{Notice of Status}{}
 \addcontentsline{toc}{chapter}{Notice of Status}
-This is a \textbf{\DocStatus} (version \DocVersion). The tools it describes were written on 5~December~2026
-and have not been reviewed. They have no version number of their own, so the
+This is a \textbf{\DocStatus} (version \DocVersion). The tools have no version number of their own, so the
 manual identifies them by checksum (Table~\ref{tab:snapshot}). The tools may change at any time; when they do,
 rebuild this manual with \file{docs/\allowbreak{}gpihost-tools/\allowbreak{}build.sh} and compare the generated material.
 
@@ -55,7 +54,8 @@ sources named in Appendix~\ref{app:refs}; the chip has not been fabricated.
 \toprule
 Version & Date & Status & Change \\
 \midrule
-\DocVersion & \DocDate & \DocStatus & First issue. Describes the snapshot of Table~\ref{tab:snapshot}, after the tools were made portable (fabric descriptions in \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}}, Yosys found on \code{PATH}); no behaviour change. \\
+0.1.0 & 2026-12-06 & Draft & First issue. Describes the initial portable snapshot (fabric descriptions in \file{tools/\allowbreak{}gpihost/\allowbreak{}arch/\allowbreak{}}, Yosys found on \code{PATH}); no behaviour change. \\
+\DocVersion & \DocDate & \DocStatus & Updated for the validated toolchain snapshot (Table~\ref{tab:snapshot}): strict assembler checks (\code{tlu base} 2--3, automatic 9-clock \code{do=lookup} target-slot check and \code{dual\_sram} 7-clock mode, safe AST \code{fn=} evaluation, duplicate-name, unknown-key and 0/1 flag validation), read-only and \file{/\allowbreak{}tmp}-safe Yosys staging and upper-case \file{config.bcfg} in \file{bxmap.py}, one-line CLI diagnostics plus \code{--minslot}, \code{--dual-sram}, \code{--sparse} and string \code{run\_mask}, and cycle-accurate A6 lookup latency, \code{clear} run-length reset and soft-reset/stop \code{busy} sequencing in \file{gpmodel.py}, verified clock by clock against the RTL protocol suite. \\
 \bottomrule
 \end{longtable}
 

@@ -9,7 +9,7 @@ engine. The language is inherited from the earlier assembler \file{ce\_asm.py}; 
 \item A line is split into tokens at white space; a double-quoted string (no escapes) stays one token with its
   quotes, so \code{fn="a and b"} is one token.
 \item The first token is the statement keyword. Most operands are \code{key=value}; a token without \code{=}
-  where a key is expected is an error. Keys may come in any order; an unknown key is ignored silently.
+  where a key is expected is an error. Keys may come in any order; an unknown key is an error.
 \item Numbers are parsed by Python's \code{int(text, 0)}: \code{42}, \code{0x2A}, \code{0b101010}, \code{0o52};
   a leading zero on a decimal number (\code{08}) is an error.
 \item Names (timing sets, characters, cells, slots) are any token without \code{=}; they are case-sensitive.
@@ -47,33 +47,34 @@ Rules & #4 \\
 {Both keys required; values are masked to 32 bits. \code{match2} needs A4.}
 
 \Stmt{lfsr}{lfsr width=W poly=P [init=I] [residue=R] [msb=0|1]}{\hex{246} poly, \hex{247} init, \hex{248} residue (16 bits
-each), \hex{249} = \code{W | msb<<6}}{\code{width} 0--16 and \code{poly} required. \code{msb} is not range-checked.}
+each), \hex{249} = \code{W | msb<<6}}{\code{width} 0--16 and \code{poly} required; \code{msb} 0 or 1 (default 0).}
 
-\Stmt{runlen}{runlen limit=L [ones=0|1]}{\hex{24A}}{With A2: L 0--15 in \code{[3:0]}, \code{ones} in \code{[4]} (not
-range-checked). Without A2: L 0--7 and \code{ones=1} is refused.}
+\Stmt{runlen}{runlen limit=L [ones=0|1]}{\hex{24A}}{With A2: L 0--15 in \code{[3:0]}, \code{ones} 0 or 1 in \code{[4]}
+(default 0). Without A2: L 0--7 and \code{ones=1} is refused.}
 
 \Stmt{mode}{mode [nrzi=0|1] [rxsrc=0|1]}{\hex{24B}: \code{nrzi} \code{[0]}, \code{rxsrc} \code{[1]}}
-{\code{nrzi=1} needs A2, \code{rxsrc=1} needs A3.}
+{\code{nrzi} and \code{rxsrc} 0 or 1 (default 0); \code{nrzi=1} needs A2, \code{rxsrc=1} needs A3.}
 
-\Stmt{tlu}{tlu base=B bytes="HH HH ..." | file=PATH}{\hex{24D} = B; raw SRAM words at offset \hex{300}+64B (256 bytes)
-or \hex{3E0}--\hex{3FF} (base 3, 128 bytes); four bytes per word, first byte in bits \code{[7:0]}}
-{Needs A6. B 0--3. The data are hexadecimal byte values separated by white space, inline or in a file (relative to
-the source file's directory). Exactly 256 bytes, or 128 bytes with base 3; base 3 with 256 bytes is refused.
-Base 0 and 1 are accepted but unusable (Section~\ref{sec:sram}).}
+\Stmt{tlu}{tlu base=B bytes="HH HH ..." | file=PATH}{\hex{24D} = B; raw SRAM words at offset \hex{300}+64B (256 bytes,
+base 2) or \hex{3E0}--\hex{3FF} (base 3, 128 bytes); four bytes per word, first byte in bits \code{[7:0]}}
+{Needs A6. B 2 or 3 (base 0 and 1 overlap slot storage and are refused). The data are hexadecimal byte values
+separated by white space, inline or in a file (relative to the source file's directory). Exactly 256 bytes with
+base 2, or 128 bytes with base 3 (Section~\ref{sec:sram}).}
 
 \Stmt{timing}{timing NAME period=P [e1=N] [e2=N] [e3=N] [ps=N]}{\hex{220}+index, Figure~\ref{fig:tset}}
 {P 1--64 slices; \code{e1}--\code{e3} 0--63 (default 63); \code{ps} 0--3 (default 0). At most 8 timing sets,
-numbered in source order. Do not define a name twice: the assembler then gives the name another index and does not report it.}
+numbered in source order; redefining a timing name is an error.}
 
 \Stmt{char}{char NAME [e0=A] [e1=A] [e2=A] [e3=A]}{\hex{200}+index, Figure~\ref{fig:char}}
 {A is an action name of Table~\ref{tab:actions}; default \code{hold}. At most 24 characters including the
-predefined \code{hold}, so 23 user characters.}
+predefined \code{hold}, so 23 user characters; redefining a character name (including \code{hold}) is an error.}
 
 \Stmt{cell}{cell NAME fn="EXPR" [a=W] [b=W] [c=W] [d=W] [at=J]}{\hex{250}+J, Figure~\ref{fig:cell}}
 {W is a wire name of Table~\ref{tab:bus} (default \code{s0}). EXPR is a Boolean expression over \code{a},
-\code{b}, \code{c}, \code{d} in Python syntax (\code{and}, \code{or}, \code{not}, \code{\^}, parentheses),
-evaluated for all 16 input combinations. J places the cell; otherwise the lowest free index. Indices 0--5 with A5,
-0--3 without.}
+\code{b}, \code{c}, \code{d} and constants \code{0}/\code{1} (\code{and}, \code{or}, \code{not}, \code{\&},
+\code{|}, \code{\^}, \code{\~}, parentheses), evaluated via an abstract-syntax-tree walker for all 16 input
+combinations. Redefining a cell name is an error. J places the cell; otherwise the lowest free index. Indices 0--5
+with A5, 0--3 without.}
 
 \Stmt{slot}{slot NAME timing=T [start=LINE] [rep=N|forever] [next=SLOT] [s0=C] [s1=C] [s2=C] [s3=C]}
 {slot low word \hex{000}+index and next word \hex{100}+index, Figures~\ref{fig:slotlo} and~\ref{fig:slothi}}
@@ -84,8 +85,9 @@ MINSLOT check unless \code{rep=forever}.}
 \Stmt{row}{row scope=SLOT|any when=LINE [pol=0|1] goto=SLOT [do=ACTION] [window=W]}
 {\hex{230}+index, Figure~\ref{fig:row6}}
 {LINE is a name of Table~\ref{tab:lines} or \code{c:CELL}. ACTION is a name of Table~\ref{tab:side} (default
-\code{none}); \code{reseed} needs A4, \code{lookup} needs A6. W is \code{before1}, \code{e1e2} or \code{after2}
-(needs A1). \code{pol} is not range-checked. At most 16 rows; row order is priority order.}
+\code{none}); \code{reseed} needs A4, \code{lookup} needs A6 (and requires a non-forever target slot of at least
+9 clocks). W is \code{before1}, \code{e1e2} or \code{after2}
+(needs A1). \code{pol} 0 or 1 (default 1). At most 16 rows; row order is priority order.}
 
 \section{Output}\label{sec:asmout}
 \code{assemble()} returns a dictionary from engine-relative word offset to 32-bit value. By default it is a
@@ -99,12 +101,13 @@ The command-line tools write the map as text, one word per line, sorted by addre
 offset and eight of value, upper case (\code{\%04X\%08X}).
 
 \section{Stand-alone use}\label{sec:standalone}
-\file{gpasm.py} runs as a script with its own options; this is the only way to reach \code{--minslot} and
-\code{--sparse} from a shell (the \code{gpihost.cli asm} command has neither):
+\file{gpasm.py} also runs directly as a script or with \code{python3 -m gpihost.gpasm} (without warnings); the
+same \code{--minslot}, \code{--dual-sram} and \code{--sparse} options are available on \code{gpihost.cli asm}:
 \Listing{help_gpasm.txt}{generated: python3 tools/gpihost/gpasm.py --help}
 It prints \code{gpasm: MESSAGE} and exits with status 1 on an assembler error.
 
 \begin{commentary}
-The \code{fn=} expression is evaluated with Python's \code{eval} with built-in functions removed. That is not a
-sandbox: do not assemble source files from people you do not trust.
+The \code{fn=} expression is parsed with Python's \code{ast.parse} and evaluated by a restricted AST walker that
+permits only Boolean/bitwise operators over \code{a}--\code{d} and constants \code{0}/\code{1}; function calls,
+attribute access and arbitrary Python expressions are rejected as \code{AsmError}.
 \end{commentary}

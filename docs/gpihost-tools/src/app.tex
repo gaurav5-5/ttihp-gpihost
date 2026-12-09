@@ -61,7 +61,7 @@ Byte address & Word address & Block \\\midrule
 
 \chapter{Grammar}\label{app:grammar}
 Extended Backus--Naur form (EBNF) of the assembler language as \file{gpasm.py} parses it. Terminals are in quotes.
-Operands of one statement may appear in any order; unknown keys are ignored (not shown).
+Operands of one statement may appear in any order; unknown keys are rejected.
 \begin{Verbatim}[fontsize=\small]
 program    = { line } ;
 line       = [ statement ] [ "#" { any-char } ] newline ;
@@ -122,7 +122,7 @@ pinfile    = { [ ( "in" port net ) | ( "out" port ( "bo0".."bo7" | "any" ) ) ]
 \item[LFSR] Linear-feedback shift register; here a programmable CRC unit of 1--16 bits.
 \item[LUT, LUT4] Look-up table; a LUT4 computes any function of 4 inputs.
 \item[Lane] A shared wire of the fabric that carries one external net or a far flip-flop output.
-\item[MINSLOT] The shortest slot an engine accepts: 6 clocks on E0/E1, 1 on E2.
+\item[MINSLOT] The shortest non-forever slot an engine accepts: 6 clocks on E0/E1 (7 with \code{dual\_sram}, 9 on a \code{do=lookup} target slot), 1 on E2.
 \item[NRZI] Non-return-to-zero inverted coding.
 \item[Pin matrix] \code{gp\_pinmat}: the routing between pins, engines and fabric.
 \item[Reaction row] A rule that moves the engine to a slot when a condition line has a given level.
