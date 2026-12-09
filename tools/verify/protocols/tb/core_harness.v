@@ -4,9 +4,12 @@
 //   Host side: the byte / register port of the real gp_cfg_bridge (what gp_host_link drives), so every host-visible rule
 //   (write gating, latch write-data stages, soft-reset sequence, busy, status word 0xE50, RX head reads, pops, pipe_cfg)
 //   is the real RTL. Not included: gp_host_link (the serial frame layer, tested by its own suite).
-//   Blocks: E0, E1 = ce_core (all additions on) + ce_slotsram (LK = 1) sharing one 256x32 macro through ce_sramarb (NE = 2);
+//   Blocks: E0 = ce_core (all additions on) + ce_slotsram (LK = 1) with one 256x32 macro behind ce_sramarb (NE = 2);
 //   E2 = ce_eng_lat (32 latch slots); bx_block (generated, K = 16 or K = 8 chosen by the file list); gp_pinmat
 //   (FAST_PAD = 1); gp_stream_fifos (FD = 4).
+//   N_SRAM = 1 (default) is the chip: one SRAM engine. The place of the second SRAM engine E1 in the address map, the
+//   pin matrix, the FIFOs and the status word stays, with its outputs and its arbiter port tied to 0 as in the chip
+//   top. N_SRAM = 2 also builds E1 (E0 and E1 then share the macro through the arbiter); no scenario of the suite uses it.
 //   Glue written here, the same as in the chip top src/project.v except where noted:
 //     bx_block eng bus per engine e: {rx_push_q, tx_pull_q, match2_q, rx_avail, tx_empty, flag0, pout[3:0]} (bit 9..0),
 //       the three pulses registered once; rx_avail = RX FIFO e not empty; tx_empty = TX FIFO e empty.
@@ -15,7 +18,9 @@
 //   Difference from the top: the top also clears the three registered eng-bus pulse bits on the soft reset; here they
 //   clear only on rst_n. No engine runs before the run frame in these scenarios, so the bits are 0 at clock 0 in
 //   both (not tested separately).
-module core_harness (
+module core_harness #(
+    parameter N_SRAM = 1
+) (
     input  wire        clk,
     input  wire        rst_n,
     // host side (gp_cfg_bridge port)
@@ -76,14 +81,14 @@ module core_harness (
     wire [95:0] e_rx_word, e_tx_word;
     wire [1:0]  sram_busy;
     assign busy = {1'b0, 1'b0, sram_busy};
-    // ---- part 2: engines E0, E1 (SRAM slot tables) and the shared macro
+    // ---- part 2: SRAM engine(s) (E0; E0 and E1 when N_SRAM = 2) and the macro
     wire [1:0]  rq_hi, rq_lo, rq_we, gnt;
     wire [15:0] rq_addr;
     wire [63:0] rq_din, rq_bm;
     wire [31:0] m_dout;
     genvar ge;
     generate
-        for (ge = 0; ge < 2; ge = ge + 1) begin : g_se
+        for (ge = 0; ge < N_SRAM; ge = ge + 1) begin : g_se
             wire [5:0]  slot;
             wire [37:0] sword;
             wire        rhit, etrans, tlu, t_vld, dbg;
@@ -120,6 +125,32 @@ module core_harness (
                 .c_tlu(tlu), .c_tlu_addr(tlu_addr), .t_vld(t_vld), .t_word(t_word));
             wire unused_se = dbg;
             assign e_rxsr[ge * 32 +: 32] = e_rx_word[ge * 32 +: 32];
+        end
+    endgenerate
+    // N_SRAM = 1: no E1. The same tie-offs as in the chip top.
+    generate
+        if (N_SRAM < 2) begin : g_no_e1
+            assign e_pout[7:4]      = 4'd0;
+            assign e_poe[7:4]       = 4'd0;
+            assign e_pout_d[7:4]    = 4'd0;
+            assign e_poe_d[7:4]     = 4'd0;
+            assign e_tx_pull[1]     = 1'b0;
+            assign e_rx_push[1]     = 1'b0;
+            assign e_rx_word[63:32] = 32'd0;
+            assign e_rxsr[63:32]    = 32'd0;
+            assign e_flag0[1]       = 1'b0;
+            assign e_fail[1]        = 1'b0;
+            assign e_match2[1]      = 1'b0;
+            assign e_lfsr[31:16]    = 16'd0;
+            assign sram_busy[1]     = 1'b0;
+            assign rq_hi[1]         = 1'b0;
+            assign rq_lo[1]         = 1'b0;
+            assign rq_we[1]         = 1'b0;
+            assign rq_addr[15:8]    = 8'd0;
+            assign rq_din[63:32]    = 32'd0;
+            assign rq_bm[63:32]     = 32'd0;
+            wire unused_e1 = &{1'b0, e_s[7:4], blk_run[1], soft_rst[1], blk_we[1], e1_wdr, e_peer[1],
+                               e_fifo_ready[1], e_tx_word[63:32], gnt[1]};
         end
     endgenerate
     wire        m_men, m_wen, m_ren;
