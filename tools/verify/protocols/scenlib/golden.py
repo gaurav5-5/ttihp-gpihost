@@ -1,7 +1,7 @@
 """golden.py: protocol checks for the scenarios.
 
 Reference checkers used (models/ in this suite): uart.py (gen_uart, check_uart), manchester.py (gen_frame,
-check_frame), ws2812.py, spi.py, onewire.py. Where no checker in models/ covers a behaviour (USB SE0 classes, the CRC-8
+check_frame), ws2812.py, spi.py, onewire.py, mil1553.py (gen_bus, check_bus). Where no checker in models/ covers a behaviour (USB SE0 classes, the CRC-8
 glue), the check below is its own reference, written from the protocol numbers, not from the RTL. Each check returns a
 list of (name, ok, detail). A check is built so that an empty or wrong run fails it (tests/test_checks.py proves that).
 """
@@ -15,6 +15,7 @@ import manchester as manch_model   # noqa: E402
 import ws2812 as ws_model          # noqa: E402
 import spi as spi_model            # noqa: E402
 import onewire as ow_model         # noqa: E402
+import mil1553 as m1553_model      # noqa: E402
 
 
 def ev_from_uart_model(events):
@@ -363,3 +364,148 @@ def crc8_bx(res, miso_bytes):
     got = (r[3] & 0x3F) | (((r[0] >> 3) & 1) << 6) | (((r[0] >> 4) & 1) << 7)
     return [("bx crc8_glue: final CRC-8 of the MISO bits", got == want and len(bits) > 0,
              "pads %02x expected %02x over %d bits" % (got, want, len(bits)))]
+
+
+def _pulses(lv):
+    """[(k0, k1)] clock ranges where the level list is 1 (k1 exclusive)."""
+    return _intervals(lv, lv, None, lambda x, _y: x == 1)
+
+
+def mil1553_stim(bursts, t0, dead_ns):
+    """Reference gen_bus as two event lists [(t_ns, level)] for the RXP and RXN pads."""
+    w = m1553_model.gen_bus(bursts, t0=t0, dead_ns=dead_ns)
+    return ([(Fraction(t), v) for (t, v) in w[m1553_model.RXP]][1:],
+            [(Fraction(t), v) for (t, v) in w[m1553_model.RXN]][1:])
+
+
+def mil1553_rx(res, rxp, rxn, act, err, expect, engine=0):
+    """MIL-STD-1553B receive. The reference decoder (mil1553.check_bus) decodes the stimulus on the two pads to
+    `expect` [(sync, data, parity_ok)]. The chip must push one RX word per word with right parity, in order, with
+    bits 18 and 17 = 1 for a command or status sync and 0 for a data sync, bits 16:1 = data, bit 0 = parity bit;
+    pulse `err` once for each word with wrong parity, starting within 400 ns after the mid-bit crossing of its
+    parity bit; and hold `act` high from 2 bit times after the start of the first sync of a burst to the mid-bit
+    crossing of its last parity bit, and low from 3 bit times after that crossing until the next burst (and before
+    the first)."""
+    out = []
+    T = res.T
+    g = m1553_model.check_bus({m1553_model.RXP: res.bus(rxp), m1553_model.RXN: res.bus(rxn)}, expect=expect)
+    words = g.decoded.get("words", [])
+    out.append(("reference mil1553.check_bus decodes the stimulus", bool(g.ok) and len(words) > 0,
+                "errors %s, %d words, gaps %s" % (g.errors[:3], len(words), g.decoded.get("gaps"))))
+    want = []
+    for w in words:
+        if w["parity_ok"]:
+            ty = 3 if w["sync"] == m1553_model.SYNC_CMD else 0
+            want.append((ty << 17) | (w["data"] << 1) | w["parity"])
+    got = [x & 0x7FFFF for x in res.fifo_words(engine)]
+    out.append(("E%d pushed one word per word with right parity (type, data, parity bit)" % engine,
+                got == want and len(want) > 0,
+                "words %s expected %s" % (["%05x" % x for x in got], ["%05x" % x for x in want])))
+    bad = [w for w in words if not w["parity_ok"]]
+    pulses = [(int(k0 * T), int(k1 * T)) for (k0, k1) in _pulses(res.level_list(err))]
+    ok = len(pulses) == len(bad) and len(res.rows) > 0
+    for (p0, _p1), w in zip(pulses, bad):
+        if not 0 < p0 - w["t_parity_mid"] <= 400:
+            ok = False
+    out.append(("ERR pulses once after each word with wrong parity (%d in the stimulus)" % len(bad), ok,
+                "pulses %s, parity crossings of the bad words %s" % (pulses, [w["t_parity_mid"] for w in bad])))
+    lv = res.level_list(act)
+    n = len(lv)
+    exp_a = [None] * n            # None = don't care
+    by_burst = {}
+    for w in words:
+        by_burst.setdefault(w["burst"], []).append(w)
+    spans = [(ws[0]["t_sync"], ws[-1]["t_parity_mid"]) for _b, ws in sorted(by_burst.items())]
+    t_low = 0
+    for (t_s, t_pm) in spans:
+        for k in range(int(t_low / T) + 1, min(n, int(t_s / T))):
+            exp_a[k] = 0
+        for k in range(int((t_s + 2000) / T) + 1, min(n, int(t_pm / T))):
+            exp_a[k] = 1
+        t_low = t_pm + 3000
+    for k in range(int(t_low / T) + 1, n):
+        exp_a[k] = 0
+    wrong = [k for k in range(n) if exp_a[k] is not None and lv[k] != exp_a[k]]
+    n_hi = sum(1 for x in exp_a if x == 1)
+    out.append(("ACT is high inside every burst and low between bursts", not wrong and n_hi > 0 and len(res.rows) > 0,
+                "%d clocks wrong, first %s; %d bursts" % (len(wrong), wrong[:5], len(spans))))
+    other = [(e, "%08x" % w) for (e, w, _k) in res.fifo if e != engine]
+    out.append(("no words on other engines", not other, str(other)))
+    out.append(("no FIFO overflow (REG 0x07 = 0)", res.ovf == 0, "ovf %02x" % res.ovf))
+    return out
+
+
+def frame_bits(preamble, sfd, payload):
+    """The bits of a frame in wire order (each byte most significant bit first, as models/manchester.py)."""
+    bits = []
+    for b in bytes(preamble) + bytes([sfd]) + bytes(payload):
+        bits += [(b >> i) & 1 for i in range(7, -1, -1)]
+    return bits
+
+
+def manchester_tx_words(preamble, sfd, payload):
+    """TX words for the coded transmit programs: one TX bit per half bit time, first half first, IEEE 802.3 coding
+    (a 1 is low then high, a 0 is high then low), 16 data bits per word, most significant bit first."""
+    half = []
+    for b in frame_bits(preamble, sfd, payload):
+        half += [1 - b, b]
+    if len(half) % 32:
+        raise ValueError("the frame must be a multiple of 16 bits")
+    words = []
+    for i in range(0, len(half), 32):
+        w = 0
+        for h in half[i:i + 32]:
+            w = (w << 1) | h
+        words.append(w)
+    return words
+
+
+def manchester_tx(res, tdp, tdn, bit_rate, preamble, sfd, payload, engine=0, idl_min_ns=250, idl_max_ns=450):
+    """10 Mbit/s Manchester transmit on a differential pair. (1) The reference decoder (manchester.check_frame, polarity
+    'inverted' = IEEE 802.3) decodes `tdp` to preamble + sfd + payload. (2) Own reference, written from the coding
+    rule and the bit rate, not from the RTL: from the first clock in which either pad is high, `tdp` and `tdn` equal
+    the ideal waveform on every clock: each half bit lasts exactly half a bit time, tdn is the complement of tdp
+    inside the frame, then tdp is high and tdn low for idl_min_ns to idl_max_ns (start of idle), then both are low
+    to the end of the run; both are low before the frame. (3) The engine pulled every TX word and pushed nothing."""
+    out = []
+    T = res.T
+    bus = res.bus(tdp)
+    g = manch_model.check_frame({"LINE": bus}, bit_rate=bit_rate, polarity="inverted", preamble=preamble, sfd=sfd,
+                                expect_payload=payload)
+    out.append(("reference manchester.check_frame decodes TD+", bool(g.ok), "errors %s decoded %s" % (g.errors, g.decoded)))
+    lp, ln = res.level_list(tdp), res.level_list(tdn)
+    n = len(res.rows)
+    hc = Fraction(10**9, 2 * bit_rate) / T                      # clocks per half bit time
+    act = [k for k in range(min(n, len(lp), len(ln))) if lp[k] or ln[k]]
+    detail = "no activity"
+    ok = False
+    if act and hc.denominator == 1:
+        hc = int(hc)
+        k0 = act[0]
+        exp_p, exp_n = [0] * k0, [0] * k0
+        for b in frame_bits(preamble, sfd, payload):
+            exp_p += [1 - b] * hc + [b] * hc
+            exp_n += [b] * hc + [1 - b] * hc
+        k_end = len(exp_p)
+        idl = 0
+        while k_end + idl < n and lp[k_end + idl] == 1 and ln[k_end + idl] == 0:
+            idl += 1
+        exp_p += [1] * idl
+        exp_n += [0] * idl
+        exp_p += [0] * max(0, n - len(exp_p))
+        exp_n += [0] * max(0, n - len(exp_n))
+        wrong = [k for k in range(n) if lp[k] != exp_p[k] or ln[k] != exp_n[k]]
+        idl_ok = idl_min_ns <= idl * T <= idl_max_ns
+        ok = not wrong and idl_ok and k_end + idl < n
+        detail = "frame from clock %d, %d clocks per half bit, %d clocks wrong (first %s), start of idle %s ns" % (
+            k0, hc, len(wrong), wrong[:5], float(idl * T))
+    elif act:
+        detail = "%s clocks per half bit time: not a whole number" % (hc,)
+    out.append(("TD+ / TD- equal the ideal waveform on every clock (half bit = %s ns, start of idle %d to %d ns)" % (
+        float(Fraction(10**9, 2 * bit_rate)), idl_min_ns, idl_max_ns), ok, detail))
+    st = (res.status >> (8 * engine)) & 0xFF
+    out.append(("E%d TX FIFO empty at the end, no TX overflow (0xE50)" % engine, n > 0 and (st & 0x47) == 0,
+                "status byte %02x" % st))
+    out.append(("no RX words", not res.fifo, str([(e, "%08x" % w) for (e, w, _k) in res.fifo])))
+    out.append(("no FIFO overflow (REG 0x07 = 0)", res.ovf == 0, "ovf %02x" % res.ovf))
+    return out

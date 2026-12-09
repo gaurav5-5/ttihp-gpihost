@@ -1,0 +1,37 @@
+# manchester_tx_10m_e0_60mhz.pdl : 10 Mbit/s Manchester transmit on E0 (SRAM slot table) at a 60 MHz clock, as a
+# differential pair: s0 = TD+, s1 = TD- (TD- is the complement of TD+ while a frame is sent; both are 0 when idle).
+# One half bit time = 3 clocks = 50 ns. pre=0: a slice is one clock.
+#
+# The engine shifts the TX register on every data action, so it cannot send one data bit as two half bits. The host
+# therefore writes the frame already coded: one TX bit per half bit time, first half first (IEEE 802.3: a 1 is
+# low then high, a 0 is high then low). A 32-bit TX word carries 16 data bits, most significant bit first.
+#
+# A frame starts when the TX FIFO holds a word and lasts as long as the FIFO has the next word ready:
+#   WORD  31 half bits (93 clocks, so the E0 6-clock MINSLOT rule holds and the SRAM prefetch has time);
+#   LAST  the 32nd half bit; in its third clock a row pulls the next word and goes back to WORD (no gap),
+#         or, when the FIFO is empty, goes to EOF;
+#   EOF   TD+ high and TD- low for 18 clocks (300 ns, the start-of-idle signal), then both low.
+# LAST repeats forever and is left only by its rows (their targets are cached), so its 3 clocks are allowed on E0.
+# e1=1 in its timing set: the row window "e1e2" opens one clock after event E1, which is the third clock of LAST.
+ctrl   pre=0 msb=1
+
+timing TW   period=63 ps=1
+timing HB   period=3
+timing TL   period=8 e1=1
+timing TE   period=18
+
+char LO  e0=d0
+char HI  e0=d1
+char P   e0=data
+char N   e0=ndata
+char PL  e0=data
+char NL  e0=ndata
+
+slot IDLE timing=TW rep=forever s0=LO s1=LO next=IDLE
+slot WORD timing=HB rep=30 s0=P s1=N next=LAST
+slot LAST timing=TL rep=forever s0=PL s1=NL next=LAST
+slot EOF  timing=TE s0=HI s1=LO next=IDLE
+
+row scope=IDLE when=fifo goto=WORD do=pull                       # a word is waiting: start a frame
+row scope=LAST when=fifo window=e1e2 goto=WORD do=pull           # the next word follows with no gap
+row scope=LAST when=fifo pol=0 window=e1e2 goto=EOF              # FIFO empty: end of frame

@@ -26,7 +26,8 @@ mkdir -p "$here/out"
 log="$here/out/run_all.log"
 : > "$log"
 scenarios="uart9_multidrop spi_target_lookup onewire_target ws2812_forward usb_ls_se0 manchester_rx_1m
-manchester_rx_10m_e2_40mhz manchester_rx_10m_e2_60mhz concurrent bridge_uart_to_spi"
+manchester_rx_10m_e2_40mhz manchester_rx_10m_e2_60mhz concurrent bridge_uart_to_spi mil1553_rx
+manchester_tx_10m_e0_40mhz manchester_tx_10m_e0_60mhz"
 npass=0
 nfail=0
 t0=$(date +%s)

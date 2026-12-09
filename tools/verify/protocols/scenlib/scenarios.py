@@ -9,6 +9,7 @@ from .scenario import Scenario
 
 paths.setup_imports()
 import uart as uart_model  # noqa: E402
+import mil1553 as m1553_model  # noqa: E402
 
 T50 = Fraction(20)
 
@@ -281,6 +282,83 @@ def bridge_uart_to_spi():
     return sc
 
 
+def mil1553_rx():
+    C, D = m1553_model.SYNC_CMD, m1553_model.SYNC_DATA
+    cmd_rx = m1553_model.command_word(5, 0, 3, 3)           # RT 5, receive, subaddress 3, 3 data words
+    cmd_tx = m1553_model.command_word(5, 1, 2, 2)           # RT 5, transmit, subaddress 2, 2 data words
+    stat = m1553_model.status_word(5)
+    bad_par = 1 ^ m1553_model.parity_bit(0xA5C3)
+    bursts = [
+        (0, [(C, cmd_rx), (D, 0x1234), (D, 0xFFFF), (D, 0x0000)]),      # controller to terminal
+        (8000, [(C, stat)]),                                           # the terminal's status, 8 us response time
+        (4000, [(C, cmd_tx)]),                                         # next message after the 4 us minimum gap
+        (6000, [(C, stat), (D, 0xA5C3, bad_par), (D, 0x8001)]),        # status + 2 data words, one with wrong parity
+        (5000, [(C, m1553_model.command_word(7, 0, 1, 1)),             # terminal to terminal: two command words
+                (C, m1553_model.command_word(9, 1, 1, 1))]),           # with no gap
+    ]
+    expect = []
+    for _gap, words in bursts:
+        for w in words:
+            expect.append((w[0], w[1], len(w) == 2))
+    rxp, rxn = golden.mil1553_stim(bursts, t0=5000, dead_ns=40)
+    t_last = max(t for t, _v in rxp + rxn)
+    nclk = int((t_last + 6000) / T50)
+    sc = Scenario(
+        name="mil1553_rx", title="MIL-STD-1553B word receive on E0: sync type, 16 data bits, parity check",
+        clk_ns=T50, nclk=nclk, engines={0: "programs/mil1553_rx.pdl"}, in_sel={0: ["P8", "P9", "0", "0"]},
+        uo={"U0": "E0.2", "U1": "E0.3"}, ext={"P8": rxp, "P9": rxn}, idle={"P8": 0, "P9": 0}, drain=500,
+        spec="MIL-STD-1553B receive at 1 Mbit/s on an SRAM engine: sync found by its length, word type from the sync "
+             "polarity, 16 data bits, odd parity checked in the chip; words with no gap, the 4 us minimum gap between "
+             "messages. Uses row time windows, two condition cells, the 1-bit LFSR as parity, an error output on a pad.",
+        readme="E0 receives MIL-STD-1553B words at 1 Mbit/s with a 50 MHz clock from the two receiver outputs of a "
+               "bus transceiver (RXP on ui_in[0], RXN on ui_in[1]; each is high 40 ns less than its half of the "
+               "waveform, as a transceiver gives no output near the zero crossing). Five bursts, 11 words: a "
+               "command word with 3 data words; a status word 8 us later; a command word after the 4 us minimum "
+               "gap; a status word with 2 data words, the first with wrong parity; two command words with no gap. "
+               "The chip pushes one RX word per word with right parity (bits 18:17 = 11 for a command or status "
+               "sync, 00 for a data sync; bits 16:1 = data; bit 0 = the parity bit), pulses ERR (uo_out[1]) for the "
+               "word with wrong parity and holds ACT (uo_out[0]) high inside every burst. The reference decoder "
+               "(models/mil1553.py check_bus) decodes the same stimulus by sampling every half bit time.",
+    )
+    sc.checks = lambda res: golden.mil1553_rx(res, "P8", "P9", "U0", "U1", expect)
+    return sc
+
+
+def _manch_tx(mhz):
+    T = Fraction(1000, mhz)
+    bit_rate = 10_000_000
+    preamble, sfd, payload = b"\xaa\xaa\xaa", 0xAB, b"\xde\xad\xbe\xef"      # 64 bits = 4 TX words
+    words = golden.manchester_tx_words(preamble, sfd, payload)
+    nclk = int((64 * 100 + 4000) / T)
+    sc = Scenario(
+        name="manchester_tx_10m_e0_%dmhz" % mhz, title="Manchester 10 Mbit/s transmit on E0 at %d MHz" % mhz,
+        clk_ns=T, nclk=nclk, engines={0: "programs/manchester_tx_10m_e0_%dmhz.pdl" % mhz},
+        in_sel={0: ["0", "0", "0", "0"]}, uo={"U0": "E0.0", "U1": "E0.1"}, tx_init={0: words},
+        spec="10 Mbit/s Manchester transmit (IEEE 802.3 coding) on an SRAM engine as a differential pair, with the "
+             "start-of-idle signal; TX FIFO pull with no gap between words, a 2- or 3-clock slot left by rows, the "
+             "frame end taken from the empty FIFO.",
+        readme="E0 (SRAM slot table) sends one 64-bit burst at 10 Mbit/s with a %d MHz clock (one half bit time = "
+               "%d clocks) on TD+ (uo_out[0]) and TD- (uo_out[1]): preamble AA AA AA, start frame delimiter AB, "
+               "payload DE AD BE EF in wire order, IEEE 802.3 Manchester coding (a 1 is low then high). The host "
+               "writes the burst coded, one TX bit per half bit time, as 4 TX words (the depth of the TX FIFO); "
+               "the engine sends them with no gap and ends with TD+ high for 300 ns (start of idle), then both "
+               "outputs low. The reference Manchester checker (check_frame, polarity inverted = IEEE 802.3) decodes "
+               "TD+; a second check compares both outputs with the ideal waveform on every clock. A whole Ethernet "
+               "frame (at least 576 bits with preamble) is not shown: the TX FIFO holds 64 coded bits and this "
+               "suite writes nothing during the run. Link pulses are not sent." % (mhz, mhz // 20),
+    )
+    sc.checks = lambda res: golden.manchester_tx(res, "U0", "U1", bit_rate, preamble, sfd, payload)
+    return sc
+
+
+def manchester_tx_10m_e0_40mhz():
+    return _manch_tx(40)
+
+
+def manchester_tx_10m_e0_60mhz():
+    return _manch_tx(60)
+
+
 SCENARIOS = {
     "uart9_multidrop": uart9_multidrop,
     "spi_target_lookup": spi_target_lookup,
@@ -292,4 +370,7 @@ SCENARIOS = {
     "manchester_rx_10m_e2_60mhz": manchester_rx_10m_e2_60mhz,
     "concurrent": concurrent,
     "bridge_uart_to_spi": bridge_uart_to_spi,
+    "mil1553_rx": mil1553_rx,
+    "manchester_tx_10m_e0_40mhz": manchester_tx_10m_e0_40mhz,
+    "manchester_tx_10m_e0_60mhz": manchester_tx_10m_e0_60mhz,
 }
