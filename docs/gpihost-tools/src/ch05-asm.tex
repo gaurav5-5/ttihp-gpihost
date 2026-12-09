@@ -80,13 +80,15 @@ with A5, 0--3 without.}
 {slot low word \hex{000}+index and next word \hex{100}+index, Figures~\ref{fig:slotlo} and~\ref{fig:slothi}}
 {\code{start}: \code{always} (default), \code{bitcnt}, \code{fifo}, \code{match}, or \code{c:CELL} for cells
 0--3. \code{rep} 0--31 (default 0). \code{next} defaults to the slot itself. At most $2^{SA}$ slots. Subject to the
-MINSLOT check unless \code{rep=forever}.}
+MINSLOT check unless \code{rep=forever}; a slot that a reaction row can enter may need up to 4 clocks more
+(Section~\ref{sec:minslot}).}
 
 \Stmt{row}{row scope=SLOT|any when=LINE [pol=0|1] goto=SLOT [do=ACTION] [window=W]}
 {\hex{230}+index, Figure~\ref{fig:row6}}
 {LINE is a name of Table~\ref{tab:lines} or \code{c:CELL}. ACTION is a name of Table~\ref{tab:side} (default
 \code{none}); \code{reseed} needs A4, \code{lookup} needs A6 (and requires a non-forever target slot of at least
-9 clocks). W is \code{before1}, \code{e1e2} or \code{after2}
+9 clocks). On E0 and E1 a non-forever target slot must also be long enough for a slot entered by a row
+(Section~\ref{sec:minslot}). W is \code{before1}, \code{e1e2} or \code{after2}
 (needs A1). \code{pol} 0 or 1 (default 1). At most 16 rows; row order is priority order.}
 
 \section{Output}\label{sec:asmout}

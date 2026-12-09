@@ -35,10 +35,11 @@ def test_minslot_enforces_9_clocks_on_lookup_target_and_7_clocks_dual_sram():
     with pytest.raises(gpasm.AsmError, match="9"):
         gpasm.assemble(short_lookup, engine_id=0)
 
+    # window=e1e2 with e1 = 5: the row cannot fire before clock 6 of A, when the prefetch of A is done
     ok_lookup = (
-        "timing T9 period=9\n"
+        "timing T9 period=9 e1=5\n"
         "slot A timing=T9 next=A\n"
-        "row scope=A when=bitcnt goto=A do=lookup\n"
+        "row scope=A when=bitcnt goto=A do=lookup window=e1e2\n"
     )
     wmap = gpasm.assemble(ok_lookup, engine_id=0)
     assert (wmap[0x230] >> 24) & 1 == 1
@@ -418,11 +419,12 @@ def test_pack_bitstream_refuses_e0_and_e1_writing_one_raw_word_differently():
 
 def test_minslot_checks_a_loadrep_target_at_repeat_count_0():
     # rep=31 makes slot B 32 clocks as written, but entered through do=loadrep it takes RX[4:0], which can be 0: 1 clock
+    # window=after2 with e2 = 5: the row cannot fire before clock 6 of A, when the prefetch of A is done
     short = (
-        "timing T1 period=1\ntiming T6 period=6\n"
+        "timing T1 period=1\ntiming T6 period=6 e2=5\n"
         "slot A timing=T6 rep=forever\n"
         "slot B timing=T1 rep=31 next=A\n"
-        "row scope=A when=fifo goto=B do=loadrep\n"
+        "row scope=A when=fifo goto=B do=loadrep window=after2\n"
     )
     with pytest.raises(gpasm.AsmError, match="loadrep target slot 'B' lasts 1 clocks"):
         gpasm.assemble(short, engine_id=0)
@@ -629,3 +631,110 @@ def test_oracle_n_sram_1_ties_off_e1_and_preserves_quadrant1_tlu():
         assert (sim.step() & 1) == 0
     assert list(sim.tx_fifos[1]) == [0xCAFEBABE]
     assert sim.engines[0].tx_sr == 0x5A000000
+
+
+_UART_TX_SHORT = """
+ctrl   pre=0 msb=0
+timing BIT   period=%(bit)d e2=%(e2)d
+timing START period=%(start)d
+char   HI  e0=d1
+char   LO  e0=d0
+char   DAT e0=data
+slot   IDLE  timing=BIT rep=forever s1=HI
+slot   START timing=START s1=LO  next=DATA
+slot   DATA  timing=BIT rep=7 s1=DAT next=STOP
+slot   STOP  timing=BIT s1=HI  next=IDLE
+row    scope=IDLE when=fifo goto=START do=pull%(window)s
+"""
+
+
+def _uart_tx_short(bit, start, window="", e2=63):
+    return _UART_TX_SHORT % {"bit": bit, "start": start, "e2": e2, "window": window}
+
+
+def test_minslot_for_a_slot_entered_by_a_reaction_row():
+    # The row leaves IDLE in its first clock when a byte waits, while the prefetch of IDLE is in flight: the START
+    # slot needs 6 + 4 clocks. A default transition into a slot needs only MINSLOT.
+    with pytest.raises(gpasm.AsmError, match=r"line 12: slot 'START' lasts 8 clocks.*clock 1 of slot 'IDLE'.*>= 10 clocks on E0"):
+        gpasm.assemble(_uart_tx_short(8, 8), engine_id=0)
+    with pytest.raises(gpasm.AsmError, match=r"slot 'START' lasts 9 clocks.*>= 10 clocks"):
+        gpasm.assemble(_uart_tx_short(9, 9), engine_id=0)
+    gpasm.assemble(_uart_tx_short(8, 10), engine_id=0)
+    gpasm.assemble(_uart_tx_short(10, 10), engine_id=0)
+    # dual SRAM: MINSLOT 7, so 11
+    with pytest.raises(gpasm.AsmError, match=r">= 11 clocks on E1"):
+        gpasm.assemble(_uart_tx_short(8, 10), engine_id=1, dual_sram=True)
+    gpasm.assemble(_uart_tx_short(8, 11), engine_id=1, dual_sram=True)
+    # an explicit minslot moves the limit with it
+    gpasm.assemble(_uart_tx_short(8, 8), engine_id=0, minslot=2)
+
+
+def test_minslot_for_a_row_target_counts_the_row_window():
+    # window=after2 with e2 = 4 slices: the row cannot fire before clock 5 of IDLE, the prefetch of IDLE is done
+    gpasm.assemble(_uart_tx_short(8, 8, " window=after2", e2=4), engine_id=0)
+    gpasm.assemble(_uart_tx_short(8, 6, " window=after2", e2=4), engine_id=0)
+    # e2 = 2 slices: clock 3 at the earliest, 3 clocks of the job are left: 6 + 2
+    with pytest.raises(gpasm.AsmError, match=r"slot 'START' lasts 7 clocks.*clock 3 of slot 'IDLE'.*>= 8 clocks"):
+        gpasm.assemble(_uart_tx_short(8, 7, " window=after2", e2=2), engine_id=0)
+    gpasm.assemble(_uart_tx_short(8, 8, " window=after2", e2=2), engine_id=0)
+    # a window whose edge the slot never reaches: the row cannot fire there at all
+    gpasm.assemble(_uart_tx_short(8, 6, " window=after2", e2=40), engine_id=0)
+
+
+def test_minslot_for_a_row_target_knows_rep_done_and_forever_and_e2():
+    # a rep_done row fires in the last clock of its scope slot: its target needs only MINSLOT
+    gpasm.assemble("""
+timing T6 period=6
+slot A timing=T6 next=B
+slot B timing=T6 next=A
+row scope=A when=rep_done goto=B
+""", engine_id=0)
+    # a rep=forever target has no length to check, but a row out of it can fire while its own prefetch waits:
+    # A (row in clock 1) -> F (forever, row in clock 1) -> C
+    chain = """
+timing T period=%d
+timing L period=20
+slot A timing=L next=A
+slot F timing=L rep=forever
+slot C timing=T next=A
+row scope=A when=fifo goto=F
+row scope=F when=match goto=C
+"""
+    with pytest.raises(gpasm.AsmError, match=r"line 8: slot 'C' lasts 9 clocks.*slot 'F'.*>= 10 clocks"):
+        gpasm.assemble(chain % 9, engine_id=0)
+    gpasm.assemble(chain % 10, engine_id=0)
+    # E2 has no prefetch: no such limit
+    gpasm.assemble(_uart_tx_short(2, 1), engine_id=2)
+
+
+def _model_uart_bytes(bit, start, minslot=None):
+    sim = gpmodel.GPIHostOracle(fast_pad=1)
+    for f in gpmodel.pack_bitstream(
+        e0=gpasm.assemble(_uart_tx_short(bit, start), engine_id=0, minslot=minslot),
+        pinmat={0x18: (1 << 6) | 1},
+        tx_init={0: [0xA3, 0x5E, 0x01]},
+        run_mask=0x1,
+    ):
+        assert sim.apply_host_frame(f) == b"\xa5"
+    lv = [sim.step() & 1 for _ in range(50 * max(bit, start) + 60)]
+    out = []
+    i = lv.index(1)
+    while True:
+        while i < len(lv) and lv[i] == 1:
+            i += 1
+        if i + start + 9 * bit > len(lv):
+            return out
+        mid = [lv[i + start // 2]] + [lv[i + start + k * bit + bit // 2] for k in range(9)]
+        if mid[0] != 0 or mid[9] != 1:
+            return out + [None]
+        out.append(sum(mid[1 + j] << j for j in range(8)))
+        i += start + 8 * bit + bit // 2
+
+
+def test_gpmodel_runs_a_stale_slot_word_when_the_prefetch_is_late():
+    # as the RTL does (tools/verify/protocols/tests/test_short_slots.py compares the two clock by clock)
+    assert _model_uart_bytes(10, 10) == [0xA3, 0x5E, 0x01]
+    assert _model_uart_bytes(8, 10) == [0xA3, 0x5E, 0x01]
+    assert _model_uart_bytes(8, 9, minslot=2) != [0xA3, 0x5E, 0x01]
+    assert _model_uart_bytes(8, 8, minslot=2)[0] == 0xA3      # the first byte leaves from an idle slot table
+

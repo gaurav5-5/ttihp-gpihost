@@ -170,6 +170,33 @@ It does not check slots with \code{rep=forever}, which are left only by reaction
 cached. The target slot of a \code{do=loadrep} row takes its repeat count from the received bits, which can be 0,
 so the assembler checks that slot with one period only.
 
+\paragraph{A slot entered by a reaction row.}\label{par:rowtarget}
+The slot table fetches one word at a time, and a fetch that has started is not stopped. After a default transition
+no fetch is running: the fetch for the new slot starts in its first clock, and MINSLOT is enough. A reaction row
+can change slot while the fetch for its scope slot is still running. The fetch for the target slot then starts
+late, and a default transition out of the target slot before that fetch is done runs a stale slot word.
+
+The assembler therefore asks more of a slot that a row can enter and that is left by a default transition. If the
+row can fire from clock $k$ of a scope slot that was itself entered by a default transition, the target slot must
+last 10 clocks for $k = 1$, 9 for $k = 2$, 8 for $k = 3$, 7 for $k = 4$, and MINSLOT (6) for $k \ge 5$. In general
+the limit is MINSLOT $+ w - 1$ clocks, where $w$ (1 to 5) is the latest clock of the target slot in which its fetch
+can start. The assembler works $w$ out as follows:
+\begin{itemize}
+\item A row without a window, or with \code{window=before1}, can fire in clock 1 of its scope slot. With
+  \code{window=e1e2} or \code{window=after2} it cannot fire before edge 1 or edge 2 of that slot; the assembler
+  takes the clock of the edge, which is one clock early and so on the safe side.
+\item A row on the line \code{rep\_done} fires only in the last clock of its scope slot, as a default transition does.
+\item Chains are followed: a scope slot that was itself entered late by a row passes its delay on.
+\item A \code{rep=forever} target has no length to check. For the target of a \code{do=lookup} row the 9 clocks of
+  the lookup take the place of MINSLOT.
+\end{itemize}
+E2 keeps its slots in latches and has no fetch, so it has no such rule.
+
+Example: a UART transmitter whose row leaves the idle slot when a byte waits in the TX FIFO. After the stop slot
+the idle slot is entered with a byte already waiting, the row fires in its first clock, and the start slot needs
+10 clocks. With 8 clocks per bit the assembler refuses the program. The remedies are a longer target slot, or a
+\code{window=} on the row that keeps it from firing in the first clocks of its scope slot.
+
 \begin{commentary}
 When both E0 and E1 run from the shared SRAM concurrently, an arbitration stall adds one clock (7 clocks); pass
 \code{dual\_sram=True} (API) or \code{--dual-sram} (command line) to enforce 7 clocks on non-forever slots. When a

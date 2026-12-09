@@ -3,7 +3,8 @@
 # reference checkers, compare them clock by clock, prove the checks can fail, and map the LUT glue onto the bx_block.
 # One line per check, then "TOTAL: <n> PASS, <m> FAIL"; exit status 1 if any check failed.
 # Order: gen_vectors.py per scenario (writes out/vectors/<name>/), then tests/test_checks.py (reads those vectors, so it
-# runs after them), then lut/map_luts.py. Full output goes to out/run_all.log.
+# runs after them), then tests/test_short_slots.py (model against RTL on slots too short for the slot-table
+# prefetch), then lut/map_luts.py. Full output goes to out/run_all.log.
 # Needs on PATH: python3 (with the repository venv active), iverilog, vvp, yowasp-yosys or yosys.
 # Needs in the environment: PDK_ROOT and PDK (the SRAM macro simulation models).
 # Usage: tools/verify/protocols/run_all.sh [--no-rtl]
@@ -45,6 +46,13 @@ if python3 -B "$here/tests/test_checks.py" >>"$log" 2>&1; then
     npass=$((npass + 1))
 else
     echo "check-selftest FAIL (see out/run_all.log)"
+    nfail=$((nfail + 1))
+fi
+if python3 -B "$here/tests/test_short_slots.py" >>"$log" 2>&1; then
+    echo "short-slots-model-rtl PASS"
+    npass=$((npass + 1))
+else
+    echo "short-slots-model-rtl FAIL (see out/run_all.log)"
     nfail=$((nfail + 1))
 fi
 if python3 -B "$here/lut/map_luts.py" >>"$log" 2>&1; then

@@ -102,16 +102,19 @@ cells, the RX and TX registers, NRZI, run-length removal (including clearing de-
 the LFSR, the 2-clock-after-grant A6 SRAM lookup pipeline (with E0 over E1 arbiter priority and pre-edge RX byte
 capture), the shared SRAM port grants, and \code{busy} (register \hex{04} and status word \hex{E50}
 bits \code{[27:24]}): the soft-reset restart sequence and the slot-table job sequencer of E0 and E1, which is busy
-for 90 clocks after a stop or a slot or row write and for 5 clocks after every slot change; the fabric as \file{arch.json} describes it; the pin synchronisers, filter and output matrix;
-the FIFOs and the router. It matches the RTL simulation clock by clock across all ten scenarios of
-\file{tools/\allowbreak{}verify/\allowbreak{}protocols/\allowbreak{}}. It does \emph{not} model:
+for 90 clocks after a stop or a slot or row write and for 5 clocks after every slot change, and the words it holds
+for the core (the current slot word, the prefetched word of the default next slot and the target word of each
+reaction row), so that a default transition that comes before its prefetch is done runs a stale slot word as on the
+chip; the fabric as \file{arch.json} describes it; the pin synchronisers, filter and output matrix;
+the FIFOs and the router. It matches the RTL simulation clock by clock across all scenarios of
+\file{tools/\allowbreak{}verify/\allowbreak{}protocols/\allowbreak{}}, and on programs with slots too short for
+the prefetch (\file{tests/\allowbreak{}test\_short\_slots.py} there). It does \emph{not} model:
 \begin{itemize}
 \item frames bit by bit: \code{apply\_host\_frame} acts on a whole frame between clocks, so races between frames
   and engine activity (host rules 5 and 8) cannot be reproduced. A frame takes no model clocks: \code{busy} after a
-  write lasts its full count of \code{step()} calls, while on the chip most of it passes during the next frames;
-\item a stale slot word: the model reads slot words straight from the tables, so it does not show the SRAM
-  slot-prefetch underflow of a program that bypasses the assembler's MINSLOT check, or of a prefetch delayed by the
-  other engine's lookups;
+  write lasts its full count of \code{step()} calls, while on the chip most of it passes during the next frames.
+  When the host sets the run bit of an SRAM engine, the model finishes a pending table scan at once, as if the host
+  had waited for \code{busy} = 0; what a chip does when the host does not wait is not modelled;
 \item the interrupt line and the interrupt mask (the mask is stored only);
 \item the clock-gated latch timing and power-on state; the model starts with every word 0.
 \end{itemize}

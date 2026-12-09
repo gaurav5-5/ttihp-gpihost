@@ -33,7 +33,7 @@ How to bump the version
   Add a row for the new version to the revision history in src/front.tex (the current row uses
   the macros from VERSION; turn the previous row into literal text first).
 
-What a v0.3.0 should add
+What a v0.4.0 should add
   - The chosen fabric variant (K=16 or K=8), FIFO depth and final engine configuration once physical sizing is frozen.
   - A worked example for a second protocol class (SPI target with the A6 lookup, I2C with open drain)
     run end to end on the model with pin stimulus, and a host-driver example that reads results.

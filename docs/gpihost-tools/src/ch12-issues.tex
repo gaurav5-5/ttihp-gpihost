@@ -3,7 +3,9 @@
 \section{Limitations}
 \begin{itemize}
 \item The assembler checks MINSLOT per engine (6 clocks default on E0/E1, 7 with \code{--dual-sram}, 9 on
-  non-forever target slots of \code{do=lookup} rows); it does not check a multi-program manifest automatically
+  non-forever target slots of \code{do=lookup} rows, and up to 4 clocks more on a slot a reaction row can enter,
+  Section~\ref{sec:minslot}). The check for row targets is static: it assumes that a row can fire in any clock its
+  window allows, so it refuses some programs whose row never fires that early in practice. It does not check a multi-program manifest automatically
   unless \code{dual\_sram} is enabled.
 \item The mapper supports one clock, rising-edge flip-flops with an asynchronous active-low reset, and designs of
   up to 16 cells and 4 LUT levels.
@@ -31,6 +33,10 @@
 \item \textbf{Resolved in v0.2.0.} The v0.1.0 disagreements on MINSLOT 7/9 enforcement, the 2-clock-after-grant A6
   lookup pipeline, \code{do=clear} de-stuffing reset, running soft-reset / stop-resync \code{busy} reporting, and
   the ten host rules in \file{gpmodel.py} are resolved and verified against the RTL.
+\item \textbf{Resolved in v0.3.0.} Up to v0.2.0 the assembler accepted, and the model ran correctly, a program in
+  which a reaction row enters a short slot while the slot table is still fetching for an earlier slot change; the
+  RTL runs a stale slot word there (found with a UART transmitter at 8 clocks per bit). The assembler now refuses
+  such a program, and the model holds the slot-table words as the RTL does and shows the same stale word.
 \end{itemize}
 
 \section{Defects resolved in v0.2.0}\label{sec:defects}

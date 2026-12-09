@@ -375,6 +375,7 @@ cases = [
     ("unknown character", 0, BASE + "slot A timing=T rep=forever s0=ZZ\n"),
     ("slot too short (MINSLOT)", 0, "timing T period=5\nslot A timing=T\n"),
     ("lookup target slot < 9 clocks", 0, "timing T period=6\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n"),
+    ("slot entered by a row too short", 0, "timing L period=20\ntiming S period=8\nslot I timing=L rep=forever\nslot A timing=S next=I\nrow scope=I when=fifo goto=A\n"),
     ("rep out of range", 0, BASE + "slot A timing=T rep=32\n"),
     ("unknown next slot", 0, BASE + "slot A timing=T next=B\n"),
     ("start line not allowed", 0, BASE + "slot A timing=T start=residue\n"),
@@ -591,7 +592,14 @@ fact("gpasm: tlu base 0 and 1 raise AsmError", "sec:sram",
      _raises_asm('timing T period=9\nslot A timing=T rep=forever\ntlu base=1 bytes="%s"\n' % " ".join(["00"] * 256)))
 fact("gpasm: lookup target slot < 9 clocks raises AsmError", "sec:minslot",
      _raises_asm("timing T period=8\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n") and
-     not _raises_asm("timing T period=9\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup\n"))
+     not _raises_asm("timing T period=9 e1=5\nslot A timing=T next=A\nrow scope=A when=bitcnt goto=A do=lookup window=e1e2\n"))
+_ROWTGT = ("timing L period=20\ntiming S period=%d\nslot I timing=L rep=forever\nslot A timing=S next=I\n"
+           "row scope=I when=fifo goto=A%s\n")
+fact("gpasm: a slot entered by a row in clock 1 of its scope slot needs 10 clocks on E0", "sec:minslot",
+     _raises_asm(_ROWTGT % (9, "")) and not _raises_asm(_ROWTGT % (10, "")))
+fact("gpasm: with a row window that opens after 5 clocks the target slot needs MINSLOT only", "sec:minslot",
+     not _raises_asm(("timing L period=20 e2=5\ntiming S period=6\nslot I timing=L rep=forever\nslot A timing=S next=I\n"
+                      "row scope=I when=fifo goto=A window=after2\n")))
 REFKIND = {"tab": "Table", "fig": "Figure", "sec": "Section"}
 rows = [r"%d & %s & %s~\ref{%s} & %s \\" % (i + 1, tex(d), REFKIND[r.split(":")[0]], r, "holds" if ok else r"\textbf{FAILS}") for i, (d, r, ok) in enumerate(FACTS)]
 w("facts.tex", "\n".join(rows) + "\n")
