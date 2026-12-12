@@ -50,7 +50,7 @@ endif
 endif
 
 ifeq ($(DESIGN),real)
-COCOTB_TEST_MODULES = test
+COCOTB_TEST_MODULES = test,test_paths
 else
 COCOTB_TEST_MODULES = test_placeholder
 endif

@@ -3,9 +3,13 @@
 # test/ does not make:
 #   1. Verilator lint (-Wall) of the whole top, as built and with the 2-word FIFO option (FD=2): no warning
 #   2. test/smoke.trace and test/smoke_e0.trace are exactly what the toolchain in tools/gpihost writes for the smoke
-#      program and for the E0 UART stage (make_smoke_trace.py)
+#      program and for the E0 UART stage (make_smoke_trace.py), and every test/paths_*.trace is exactly what
+#      make_path_traces.py writes (the path tests of the top, expected values from the cycle model), with no
+#      other paths_*.trace in test/
 #   3. yosys elaborates the top (hierarchy, proc, flatten) with the hand-placed cells as black boxes
-#   4. the elaborated top has 116 hold-delay cells (sg13cmos5l_dlygate4sd3_1) and one SRAM macro instance (check_dly.py)
+#   4. the elaborated top has 116 hold-delay cells (sg13cmos5l_dlygate4sd3_1) and one SRAM macro instance, and the
+#      latches of E0 (core), E2, the LUT block and the pin matrix take their data from the delay cells of their own
+#      stage and from no other net (check_dly.py)
 #   5. test/tb_xinit.v: with the clock stopped and every latch unknown, reset alone keeps all pad drivers off; after
 #      every latch and the SRAM are filled with non-zero words, the load of test/smoke.trace through the pins gives a
 #      working chip, with the clear sweep after reset (TB_LCLR=1) and without it (TB_LCLR=0); and the test bench
@@ -89,6 +93,36 @@ if [ "$rc" -eq 0 ] && cmp -s "$OUT/smoke_e0.trace" "$ROOT/test/smoke_e0.trace"; 
 fi
 result "$ok" "test/smoke_e0.trace identical to what make_smoke_trace.py writes (generator exit $rc, out/make_smoke_trace.log)"
 
+# One path trace per scenario of make_path_traces.py: the committed file must be what the generator writes now.
+python3 -I -B "$HERE/make_path_traces.py" "$OUT" > "$OUT/make_path_traces.log" 2>&1
+rc=$?
+ntrace=0
+for gen in "$OUT"/paths_*.trace; do
+    if [ -e "$gen" ]; then
+        name=$(basename "$gen")
+        ntrace=$((ntrace + 1))
+        ok=1
+        if [ "$rc" -eq 0 ] && cmp -s "$gen" "$ROOT/test/$name"; then
+            ok=0
+        fi
+        result "$ok" "test/$name identical to what make_path_traces.py writes (generator exit $rc, out/make_path_traces.log)"
+    fi
+done
+if [ "$rc" -ne 0 ] || [ "$ntrace" -eq 0 ]; then
+    result 1 "make_path_traces.py wrote $ntrace trace file(s), exit $rc (out/make_path_traces.log)"
+fi
+stale=""
+for committed in "$ROOT"/test/paths_*.trace; do
+    if [ -e "$committed" ] && [ ! -e "$OUT/$(basename "$committed")" ]; then
+        stale="$stale $(basename "$committed")"
+    fi
+done
+ok=0
+if [ -n "$stale" ]; then
+    ok=1
+fi
+result "$ok" "no test/paths_*.trace that make_path_traces.py does not write:${stale:- none}"
+
 # ---- part 4: elaboration and cell counts
 # Absolute paths: YoWASP yosys does not resolve paths relative to the current directory (and cannot read /tmp).
 "$YOSYS" -q -l "$OUT/yosys_elab.log" -p "read_verilog -DSYNTHESIS $HERE/cells_bb.v ${SRCS[*]}; hierarchy -check -top $TOP; proc; flatten; opt_clean; write_verilog -noattr $OUT/top_flat.v" > /dev/null 2>&1
@@ -99,7 +133,9 @@ if [ "$rc" -eq 0 ] && [ -s "$OUT/top_flat.v" ]; then
 fi
 result "$ok" "yosys elaborates $TOP (exit $rc, out/yosys_elab.log)"
 if [ "$ok" -eq 0 ]; then
-    line=$(python3 -I -B "$HERE/check_dly.py" "$OUT/top_flat.v" --expect 116)
+    line=$(python3 -I -B "$HERE/check_dly.py" "$OUT/top_flat.v" --expect 116 \
+        --latch-stage 'g_sram_eng[0].u_core.=g_e0' --latch-stage 'u_e2.=g_e2' --latch-stage 'u_bx.=g_bx' \
+        --latch-stage 'u_pinmat.=g_pm')
     rc=$?
     result "$rc" "elaborated top: $line"
 else

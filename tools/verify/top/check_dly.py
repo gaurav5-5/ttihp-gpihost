@@ -15,8 +15,13 @@ and power-pin `.pnl.v`):
      - zero `wdr_neg -> dlhq.D` paths bypass `u_wdr_dly`.
   4. On elaborated RTL netlists (behavioral `reg ... wdr_neg`, before standard-cell mapping):
      - every `u_wdr_dly[k].A` connects to a `wdr_neg[k]` signal and every `.X` output is connected.
+  5. On elaborated RTL netlists, with `--latch-stage PREFIX=STAGE` (once per latch block): every latch whose name starts
+     with PREFIX takes all its data bits from the `.X` outputs of the delay cells of stage STAGE, and from no other net
+     (not the write data of another block, not the unstaged write data of the bridge). At least one latch must match
+     each PREFIX. Simulation cannot see this: the stage only moves the write data in time, so a block wired to the
+     wrong stage (or to none) writes the same words in RTL simulation and fails the hold check only after layout.
 
-Usage: check_dly.py <netlist.v> [--expect N] [--allow-unconnected-stage STAGE ...]
+Usage: check_dly.py <netlist.v> [--expect N] [--allow-unconnected-stage STAGE ...] [--latch-stage PREFIX=STAGE ...]
 """
 import argparse
 import re
@@ -47,7 +52,78 @@ def _extract_stage(inst_name):
     return "default"
 
 
-def check_netlist(path, expect=148, allow_unconnected=()):
+LATCH_RE = re.compile(r"\bif\s*\(\s*(?:\\[^\s]+|[A-Za-z_][\w$.\[\]]*)\s*\)\s*(\\[^\s]+|[A-Za-z_][\w$.]*)\s*(?:\[[^\]]*\])?\s*=\s*([^;]+);")
+TOKEN_RE = re.compile(r"(\\[^\s]+|[A-Za-z_][\w$]*)\s*(?:\[(\d+)(?::(\d+))?\])?|(\d+'[bBdDhHoO][0-9a-fA-F_xXzZ]+)")
+
+
+def _bits_of(base, hi, lo, known):
+    """Bits (base, k) of one token of a data expression. A token without a range is a scalar net or a whole bus."""
+    if hi is None:
+        bus = {b for b in known if b[0] == base and b[1] is not None}
+        if bus:
+            return bus
+        return {(base, None)}
+    top = int(hi)
+    bottom = top
+    if lo is not None:
+        bottom = int(lo)
+    return {(base, k) for k in range(min(top, bottom), max(top, bottom) + 1)}
+
+
+def _bit_suffix(bit):
+    if bit is None:
+        return ""
+    return "[%d]" % bit
+
+
+def _net_bit(text):
+    """(base, bit) of a net written as `\name [3]` or `name` in an instance connection."""
+    m = re.match(r"(\\[^\s]+|[A-Za-z_][\w$.]*)\s*(?:\[(\d+)\])?\s*$", text.strip())
+    if not m:
+        return (text.strip(), None)
+    if m.group(2) is None:
+        return (m.group(1), None)
+    return (m.group(1), int(m.group(2)))
+
+
+def check_latch_sources(clean, stage_outputs, specs):
+    """Errors and a summary of the data sources of the latches under each prefix. stage_outputs: stage -> set of
+    (base, bit) of the .X nets of its delay cells. specs: list of (prefix, stage)."""
+    errors = []
+    parts = []
+    all_known = set()
+    for bits in stage_outputs.values():
+        all_known |= bits
+    for prefix, stage in specs:
+        own = stage_outputs.get(stage, set())
+        if not own:
+            errors.append(f"latch prefix {prefix}: stage {stage} has no u_wdr_dly cell")
+            continue
+        count = 0
+        wrong = []
+        for lhs, rhs in LATCH_RE.findall(clean):
+            if not lhs.lstrip("\\").startswith(prefix):
+                continue
+            count += 1
+            bits = set()
+            for m in TOKEN_RE.finditer(rhs):
+                if m.group(4):
+                    bits.add((m.group(4), None))
+                else:
+                    bits |= _bits_of(m.group(1), m.group(2), m.group(3), all_known)
+            stray = bits - own
+            if stray:
+                names = sorted(b[0].strip() + _bit_suffix(b[1]) for b in stray)
+                wrong.append((lhs.strip(), names[:2]))
+        if count == 0:
+            errors.append(f"latch prefix {prefix}: no latch found")
+        elif wrong:
+            errors.append(f"latch prefix {prefix}: {len(wrong)}/{count} latch(es) take data that is not from stage {stage}: {wrong[:2]}")
+        parts.append(f"{count} {prefix} latches from {stage}")
+    return errors, parts
+
+
+def check_netlist(path, expect=148, allow_unconnected=(), latch_stages=()):
     allow_set = set(allow_unconnected)
     with open(path) as fh:
         clean = _strip_comments_and_attrs(fh.read())
@@ -135,7 +211,10 @@ def check_netlist(path, expect=148, allow_unconnected=()):
                     stack.append(nxt)
         return False
 
+    latch_summary = ""
     if has_stdcell_seq:
+        if latch_stages:
+            errors.append("--latch-stage needs an elaborated RTL netlist, not a netlist of library cells")
         bad_a = []
         bad_x_by_stage = {}
         stage_totals = {}
@@ -162,6 +241,12 @@ def check_netlist(path, expect=148, allow_unconnected=()):
             errors.append(f"{len(bypasses)} wdr_neg flop(s) reach a dlhq latch .D pin bypassing u_wdr_dly: {bypasses[:3]}")
     else:
         bad_rtl = []
+        stage_outputs = {}
+        for _master, _inst, stage, _bit, _net_a, net_x in wdr_dly:
+            stage_outputs.setdefault(stage, set()).add(_net_bit(net_x))
+        latch_errors, latch_parts = check_latch_sources(clean, stage_outputs, latch_stages)
+        errors.extend(latch_errors)
+        latch_summary = "; ".join(latch_parts)
         for _master, inst, _stage, bit, net_a, net_x in wdr_dly:
             root = trace_root(net_a)
             bm = BIT_RE.search(root)
@@ -175,6 +260,8 @@ def check_netlist(path, expect=148, allow_unconnected=()):
         f"u_wdr_dly {len(wdr_dly)} (expected {expect}, total dlygate4sd3_1 {total_dlygate}), "
         f"RM_IHPSG13_1P_256x32_c2_bm_bist {sram_count} (expected 1), IOPad {len(iopad_cells)}"
     )
+    if latch_summary:
+        summary += ", " + latch_summary
     if errors:
         print(f"FAIL: {summary}; " + "; ".join(errors))
         return 1
@@ -192,8 +279,22 @@ def main():
         default=[],
         help="Stage name expected to have no latch loads when an optional block is omitted",
     )
+    ap.add_argument(
+        "--latch-stage",
+        action="append",
+        default=[],
+        metavar="PREFIX=STAGE",
+        help="Elaborated netlists: every latch whose name starts with PREFIX takes its data from the delay cells of STAGE",
+    )
     args = ap.parse_args()
-    return check_netlist(args.netlist, expect=args.expect, allow_unconnected=args.allow_unconnected_stage)
+    specs = []
+    for item in args.latch_stage:
+        prefix, sep, stage = item.rpartition("=")
+        if not sep or not prefix or not stage:
+            ap.error("--latch-stage needs PREFIX=STAGE, got " + item)
+        specs.append((prefix, stage))
+    return check_netlist(args.netlist, expect=args.expect, allow_unconnected=args.allow_unconnected_stage,
+                         latch_stages=specs)
 
 
 if __name__ == "__main__":

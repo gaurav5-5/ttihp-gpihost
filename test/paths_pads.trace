@@ -1,0 +1,6 @@
+# path trace pads, written by tools/verify/top/make_path_traces.py (format: test/hostlib.py)
+reset
+35 10 40 38 1c 00 44 00 00 00 45 00 00 00 46 00 00 00 47 00 00 00 24 00 00 00 27 00 00 00 35 00 00 00 d3 52
+27 10 60 38 14 00 44 00 00 00 45 00 00 00 46 00 00 00 47 00 00 00 55 00 00 00 bf df
+wait 50
+chk 10 40 70

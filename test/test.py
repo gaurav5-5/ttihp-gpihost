@@ -25,98 +25,14 @@ import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge, Timer
 
+from hostlib import ACK, Host, bit, bits8, read_trace
+
 TRACE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke.trace")
 TRACE_E0 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke_e0.trace")
 GATES = os.environ.get("GATES", "no") == "yes"
-FRM_N = 6  # ui_in bit
-DIN = 7  # ui_in bit
-IRQ = 7  # uo_out bit
-DOUT = 6  # uo_out bit
-ACK = 0xA5  # answer to an accepted frame
 E2_PIN = 0  # uo_out bit driven by E2
 BX_PIN = 1  # uo_out bit driven by the LUT block
 E0_PIN = 2  # uo_out bit driven by E0 in stage 7 (UART TX line)
-
-
-def bit(sig, i):
-    """Bit i of an 8-bit port as '0', '1', 'x' or 'z' (the string form is MSB first)."""
-    s = str(sig.value)
-    return s[len(s) - 1 - i].lower()
-
-
-def bits8(sig):
-    return str(sig.value).lower()
-
-
-# ---- part 1: host link driver
-class Host:
-    def __init__(self, dut):
-        self.dut = dut
-        self.ui = 1 << FRM_N  # HOST_FRM_N idle high
-
-    def drive(self):
-        self.dut.ui_in.value = self.ui
-
-    def set(self, pos, val):
-        if val:
-            self.ui |= 1 << pos
-        else:
-            self.ui &= ~(1 << pos)
-        self.drive()
-
-    async def send(self, frame, div, irq_wait):
-        """Send one frame. Return the last answer byte on HOST_DOUT, or None if HOST_IRQ did not rise within irq_wait
-        clocks after the frame.
-
-        Outputs are sampled at falling clock edges (they change at rising edges). An answer byte takes 10 bit slots of
-        div clocks (a 0, the 8 data bits LSB first, a 0), and HOST_IRQ rises one slot after the last byte's trailing
-        slot, so the last byte's data bit j is the HOST_DOUT sample (9 - j) * div samples before the HOST_IRQ sample.
-        """
-        dut = self.dut
-        dout = []
-
-        async def tick():
-            await FallingEdge(dut.clk)
-            dout.append(bit(dut.uo_out, DOUT))
-
-        await tick()
-        self.set(FRM_N, 0)
-        self.set(DIN, 0)
-        for _ in range(div):
-            await tick()
-        for byte in frame:
-            for i in range(8):
-                self.set(DIN, (byte >> i) & 1)
-                for _ in range(div):
-                    await tick()
-        self.set(FRM_N, 1)
-        self.set(DIN, 0)
-        for _ in range(irq_wait):
-            await tick()
-            if bit(dut.uo_out, IRQ) == "1":
-                last = len(dout) - 1
-                value = 0
-                for j in range(8):
-                    k = last - (9 - j) * div + div // 2
-                    if k < 0 or dout[k] not in "01":
-                        return -1
-                    value |= int(dout[k]) << j
-                return value
-        return None
-
-
-def read_trace(path):
-    frames = []
-    with open(path) as fh:
-        for line in fh:
-            parts = line.split()
-            if not parts or parts[0].startswith("#"):
-                continue
-            n = int(parts[0])
-            data = [int(x, 16) for x in parts[1 : 1 + n]]
-            assert len(data) == n, "bad trace line: " + line
-            frames.append(data)
-    return frames
 
 
 def read_uart_expect(path):
