@@ -6,8 +6,12 @@
 #      program and for the E0 UART stage (make_smoke_trace.py)
 #   3. yosys elaborates the top (hierarchy, proc, flatten) with the hand-placed cells as black boxes
 #   4. the elaborated top has 116 hold-delay cells (sg13cmos5l_dlygate4sd3_1) and one SRAM macro instance (check_dly.py)
+#   5. test/tb_xinit.v: with the clock stopped and every latch unknown, reset alone keeps all pad drivers off; after
+#      every latch and the SRAM are filled with non-zero words, the load of test/smoke.trace through the pins gives a
+#      working chip, with the clear sweep after reset (TB_LCLR=1) and without it (TB_LCLR=0); and the test bench
+#      fails when one block is left out of the load (its own negative check)
 # Usage: tools/verify/top/run_top_checks.sh        (no arguments; outputs in tools/verify/top/out/)
-# Needs on PATH: verilator, python3 (with the packages tools/gpihost needs), yowasp-yosys or yosys.
+# Needs on PATH: verilator, iverilog, vvp, python3 (with the packages tools/gpihost needs), yowasp-yosys or yosys.
 # Exit 0 only if every check passes.
 set -u
 
@@ -17,7 +21,7 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 RTL="$ROOT/src"
 OUT="$HERE/out"
 TOP=tt_um_gaurav5_5_gpihost
-for t in verilator python3; do
+for t in verilator iverilog vvp python3; do
     if ! command -v "$t" > /dev/null; then
         echo "missing $t: put it on PATH"
         exit 2
@@ -102,7 +106,31 @@ else
     result 1 "elaborated top: not checked, no netlist"
 fi
 
-# ---- part 5: summary
+# ---- part 5: stopped-clock power-on test and overwrite of poisoned latches
+# The test bench opens test/smoke.trace relative to the repository root, so vvp runs from there.
+while IFS='|' read -r name want defs; do
+    # shellcheck disable=SC2086
+    iverilog -g2012 -DSIM -DFUNCTIONAL $defs -I"$RTL" -o "$OUT/xinit_$name.vvp" "$ROOT/test/tb_xinit.v" "${SRCS[@]}" \
+        "$ROOT"/test/models/RM_IHPSG13_1P_256x32_c2_bm_bist.v "$ROOT"/test/models/RM_IHPSG13_1P_core_behavioral_bm_bist.v \
+        "$ROOT"/test/models/sg13cmos5l_dlygate4sd3_1.v > "$OUT/xinit_$name.log" 2>&1
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+        (cd "$ROOT" && vvp -n "$OUT/xinit_$name.vvp") >> "$OUT/xinit_$name.log" 2>&1
+    fi
+    rm -f "$OUT/xinit_$name.vvp"
+    line=$(grep "^RESULT:" "$OUT/xinit_$name.log" | tail -1)
+    ok=1
+    if [ "$rc" -eq 0 ] && [ "${line#RESULT: $want}" != "$line" ]; then
+        ok=0
+    fi
+    result "$ok" "tb_xinit $name: expected $want, got '${line:-no RESULT line}' (compile exit $rc, out/xinit_$name.log)"
+done <<'EOF'
+lclr1|PASS|-DTB_LCLR=1
+lclr0|PASS|-DTB_LCLR=0
+lclr0_skip_overwrite|FAIL|-DTB_LCLR=0 -DTB_SKIP_OVERWRITE=1
+EOF
+
+# ---- part 6: summary
 echo "checks: $pass passed, $fail failed"
 if [ "$fail" -ne 0 ]; then
     exit 1

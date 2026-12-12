@@ -8,7 +8,7 @@ check and a final count, and exits non-zero on any failure. Tools are found on `
 |---|---|---|
 | `shell/` | Host link, configuration bridge, stream FIFOs and pin matrix each behave as specified in RTL simulation, including deliberately broken variants being caught and the open-drain rule of the pin matrix | `tools/verify/shell/run_all.sh` |
 | `blocks/` | The engine blocks (time-slice core, SRAM and latch slot tables, lookup) and the LUT fabric behave as specified in RTL simulation | `tools/verify/blocks/run_blocks.sh` |
-| `top/` | The chip top lints clean, elaborates with one SRAM macro and 148 hold-delay cells, and the smoke frame list of the cocotb test is what the toolchain writes | `tools/verify/top/run_top_checks.sh` |
+| `top/` | The chip top lints clean, elaborates with one SRAM macro and 116 hold-delay cells, the smoke frame lists of the cocotb test are what the toolchain writes, and the stopped-clock power-on test passes. `run_mutants_top.py` plants faults in the top and reports which of them these checks and the cocotb test catch | `tools/verify/top/run_top_checks.sh` |
 | `protocols/` | Protocol scenarios (programs, host frames, pin stimulus) give the same results on the RTL and on the reference model in `tools/gpihost` | `tools/verify/protocols/run_all.sh` |
 
 Related checks outside this directory:
