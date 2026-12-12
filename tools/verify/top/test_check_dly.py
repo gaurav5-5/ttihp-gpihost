@@ -130,3 +130,70 @@ def test_passes_elaborated_rtl_netlist(tmp_path):
     p.write_text(rtl_flat)
     res = _run(p, expect=2)
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def _make_mini_elab(e0_latch_data="\\u_bridge.g_e0.u_wdr_e0.q [1:0]", with_latch=True):
+    """Elaborated netlist with two stages (E0 and E2) of two delay cells each, and one latch of each block."""
+    lines = [
+        "module top (clk);",
+        "  input clk;",
+        "  reg [1:0] \\u_bridge.g_e0.u_wdr_e0.g_neg.wdr_neg ;",
+        "  reg [1:0] \\u_bridge.g_e2.u_wdr_e2.g_neg.wdr_neg ;",
+        "  reg [1:0] \\g_sram_eng[0].u_core.g_cell[0].u.g_lat.u_w.q ;",
+        "  reg [1:0] \\u_e2.u_core.g_cell[0].u.g_lat.u_w.q ;",
+        "  RM_IHPSG13_1P_256x32_c2_bm_bist sram0 (.A_CLK(clk));",
+    ]
+    for stage, short, alias in (("g_e0", "e0", "\\g_sram_eng[0].u_core.g_rl4.un.dq"), ("g_e2", "e2", "\\u_e2.u_core.g_rl4.un.dq")):
+        base = "\\u_bridge.%s.u_wdr_%s" % (stage, short)
+        lines.append("  sg13cmos5l_dlygate4sd3_1 %s.g_neg.u_wdr_dly[0]  (.A(%s.g_neg.wdr_neg [0]), .X(%s ));" % (base, base, alias))
+        lines.append("  sg13cmos5l_dlygate4sd3_1 %s.g_neg.u_wdr_dly[1]  (.A(%s.g_neg.wdr_neg [1]), .X(%s.q [1]));" % (base, base, base))
+    if with_latch:
+        lines.append("  always @*")
+        lines.append("    if (\\g_sram_eng[0].u_core.g_cell[0].u.g_lat.u_g.gclk ) \\g_sram_eng[0].u_core.g_cell[0].u.g_lat.u_w.q  = "
+                     "{ %s };" % e0_latch_data.replace("[1:0]", "[1]") + "")
+        lines.append("  always @*")
+        lines.append("    if (\\u_e2.u_core.g_cell[0].u.g_lat.u_g.gclk ) \\u_e2.u_core.g_cell[0].u.g_lat.u_w.q  = "
+                     "{ \\u_bridge.g_e2.u_wdr_e2.q [1], \\u_e2.u_core.g_rl4.un.dq  };")
+    lines.append("endmodule")
+    return "\n".join(lines) + "\n"
+
+
+LATCH_ARGS = ("--latch-stage", "g_sram_eng[0].u_core.=g_e0", "--latch-stage", "u_e2.=g_e2")
+
+
+def test_latch_sources_pass_when_every_latch_takes_its_own_stage(tmp_path):
+    p = tmp_path / "ok.v"
+    p.write_text(_make_mini_elab("\\u_bridge.g_e0.u_wdr_e0.q [1], \\g_sram_eng[0].u_core.g_rl4.un.dq "))
+    res = _run(p, expect=4, extra_args=LATCH_ARGS)
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert "1 g_sram_eng[0].u_core. latches from g_e0" in res.stdout
+
+
+def test_latch_sources_fail_when_e0_latch_takes_the_write_data_without_a_stage(tmp_path):
+    p = tmp_path / "nostage.v"
+    p.write_text(_make_mini_elab("\\u_bridge.cfg_wdata [1], \\g_sram_eng[0].u_core.g_rl4.un.dq "))
+    res = _run(p, expect=4, extra_args=LATCH_ARGS)
+    assert res.returncode != 0, res.stdout
+    assert "cfg_wdata" in res.stdout
+
+
+def test_latch_sources_fail_when_e0_latch_takes_the_stage_of_another_block(tmp_path):
+    p = tmp_path / "otherstage.v"
+    p.write_text(_make_mini_elab("\\u_bridge.g_e2.u_wdr_e2.q [1], \\g_sram_eng[0].u_core.g_rl4.un.dq "))
+    res = _run(p, expect=4, extra_args=LATCH_ARGS)
+    assert res.returncode != 0, res.stdout
+
+
+def test_latch_sources_fail_when_no_latch_has_the_prefix(tmp_path):
+    p = tmp_path / "nolatch.v"
+    p.write_text(_make_mini_elab(with_latch=False))
+    res = _run(p, expect=4, extra_args=LATCH_ARGS)
+    assert res.returncode != 0, res.stdout
+    assert "no latch found" in res.stdout
+
+
+def test_latch_sources_are_not_checked_without_the_option(tmp_path):
+    p = tmp_path / "nostage_noopt.v"
+    p.write_text(_make_mini_elab("\\u_bridge.cfg_wdata [1], \\g_sram_eng[0].u_core.g_rl4.un.dq "))
+    res = _run(p, expect=4)
+    assert res.returncode == 0, res.stdout + res.stderr

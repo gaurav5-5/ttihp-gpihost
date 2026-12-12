@@ -7,7 +7,9 @@ What it proves, for the GPIHost top in `src/` (module `tt_um_gaurav5_5_gpihost`)
 2. `test/smoke.trace`, the frame list the cocotb test sends, is exactly what the toolchain in `tools/gpihost` writes
    for the smoke program (`make_smoke_trace.py`: E0 and E2 programs, a one-flip-flop LUT fabric design, pin matrix,
    E0 to E2 pipe, soft reset, run). The same holds for `test/smoke_e0.trace`, the frames of the test's E0 stage (a
-   UART transmitter on E0 with its line on `uo_out[2]`, three bytes in the E0 TX FIFO).
+   UART transmitter on E0 with its line on `uo_out[2]`, three bytes in the E0 TX FIFO). Every `test/paths_*.trace`,
+   the scenario files of the path tests (`make_path_traces.py`, below), is also what the generator writes now, and
+   `test/` holds no other `paths_*.trace`.
 3. yosys elaborates the top (`hierarchy -check`, `proc`, `flatten`) with the hand-placed library cells as black boxes
    (`cells_bb.v`).
 4. The elaborated top has 116 hold-delay cells `sg13cmos5l_dlygate4sd3_1` (`u_wdr_dly`, the latch write-data stages for
@@ -16,7 +18,11 @@ What it proves, for the GPIHost top in `src/` (module `tt_um_gaurav5_5_gpihost`)
    netlists (`.nl.v` and `.pnl.v`), `check_dly.py` also verifies that every `u_wdr_dly` cell retains master
    `sg13cmos5l_dlygate4sd3_1` (ignoring unrelated hold-repair buffers), traces upstream to `wdr_neg[k]`, reaches at
    least one `sg13cmos5l_dlhq_*` latch `.D` pin in every active stage, and has zero bypass paths:
-   `check_dly.py <netlist.v> [--expect N] [--allow-unconnected-stage STAGE]`. Unit tests live in `test_check_dly.py`.
+   `check_dly.py <netlist.v> [--expect N] [--allow-unconnected-stage STAGE]`. On the elaborated top, `--latch-stage
+   PREFIX=STAGE` (given for E0 core, E2, the LUT block and the pin matrix) also requires that every latch of the block
+   takes all its data bits from the delay cells of the block's own stage and from no other net: the unstaged write
+   data of the bridge, or the stage of another block, is a failure. RTL simulation cannot see that, because the stage
+   only moves the data in time. Unit tests live in `test_check_dly.py`.
 5. `test/tb_xinit.v`, a Verilog test bench of the top, passes in its two modes and fails in its negative check:
    - With the clock stopped, every latch unknown and the SRAM filled with non-zero words, `rst_n = 0` alone holds
      `uio_oe`, `uio_out` and `uo_out` at 0 before any clock edge.
@@ -55,10 +61,37 @@ fault:
 The last line is `mutants: ...`. The exit status is 0 only when no fault survives and none is in error. It needs
 what `run_top_checks.sh` needs, plus `make` and cocotb. Run time: about 20 minutes with `-j 6`.
 
-Result on 10 Dec 2026: 32 killed by simulation, 17 by a static check only, 25 survived, of 74. The survivors are
-faults in paths that no chip-level test drives: status reads of the pins and of the RX shift registers, the six
-input-only pins, the soft reset of each block, the peer inputs, the event inputs of the LUT block, the tie-offs at
-the place of the absent engine E1, and the clear sweep of E0 and E2. The block and protocol suites test these
-functions, but on their own harness, not on `src/project.v`. One survivor cannot be seen in RTL simulation at all:
-E0 taking write data that bypasses its delay cells. `check_dly.py` sees that on a laid-out netlist, not on the
-elaborated one.
+Result on 10 Dec 2026, before the path tests: 32 killed by simulation, 17 by a static check only, 25 survived, of 74.
+The survivors were faults in paths that no chip-level test drove.
+
+Result on 12 Dec 2026, with the path tests of `test/test_paths.py`: 62 killed by simulation, 11 by a static check only,
+1 survived, of 74. Run time 1338 s with `-j 6`. The 25 former survivors:
+
+- Killed by simulation (24): H07, H08, P01 (`test_path_events`); N01, N04, N05, L02, L03, L05, L06 (`test_path_events`,
+  some also by other path tests); N06 (`test_path_pads`); R01, R02, R03 (`test_path_peers`); A02, B02, B09, B10, L04,
+  L08, A17 (`test_path_reset`); A05 (`test_path_drive`); A12 (reset, drive and lookup tests).
+- Killed by a static check (1): A03, E0 latches taking the write data of the absent engine E1 instead of the delay
+  cells of E0. RTL simulation cannot see it: the stage only moves the data in time, and the unstaged data is stable
+  while the latch is open. `check_dly.py --latch-stage` now checks, on the elaborated top, that every latch of the E0
+  core, E2, the LUT block and the pin matrix takes its data from the delay cells of its own stage.
+- Still alive (1): N02, the absent engine E1 asking for the SRAM all the time at low priority. Reading the RTL
+  (`ce_sramarb.v`): such a request wins the SRAM port only in clocks where E0 does not ask, and E0 takes the data of every
+  read in the clock after its own grant, so the reads that E1's request causes are never seen by E0. The effect is on
+  the SRAM macro enable and address, which are not pins. A test at the pins cannot kill it: the values of
+  `uo_out`, `uio_out` and `uio_oe` over the whole run of the planted tree and of the base tree were compared in the
+  waveforms and are identical. It is what a simulation of
+  the SRAM macro signals would kill, not a pin test.
+
+The expected values of the path tests come from `tools/gpihost/gpmodel.py` (`GPIHostOracle`), not from the RTL. Limit
+of the model: its SRAM starts empty and the RTL SRAM is not cleared by a hard reset, so the busy bit of E0 after a
+hard reset and a run with no slot write differs between the two. The reset scenario does not read that bit.
+
+## Path tests: `make_path_traces.py`
+
+`make_path_traces.py <dir>` writes `paths_<name>.trace` (events, peers, pads, reset, drive, lookup) into `<dir>`. Each
+scenario drives a fresh model `GPIHostOracle(n_sram=1)` with the same host frames that go to the chip, lets it settle,
+and writes the expected pin levels and status words as `chk` and `rd` lines. A value is written only if it does not
+change in 400 more clocks of the model. `run_top_checks.sh` compares each committed file in `test/` with what the
+generator writes. The player is `test/hostlib.py`, the test cases are in `test/test_paths.py`; the trace format is in
+the docstring of `hostlib.py`. The tests use the pins only, so they also run on the gate-level netlist (checked on the
+netlist of the signed-off layout: 7 of 7 test cases pass).

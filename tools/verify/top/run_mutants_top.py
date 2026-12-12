@@ -20,6 +20,7 @@ The ids are local table keys; the text beside each id says what the fault breaks
 """
 import argparse
 import concurrent.futures
+import glob
 import os
 import re
 import shutil
@@ -209,8 +210,8 @@ MUTANTS = [
 ]
 
 # ---------------------------------------------------------------- part 2: one tree, one fault, its checks
-TOP_FILES = ("run_top_checks.sh", "make_smoke_trace.py", "check_dly.py", "cells_bb.v")
-TEST_FILES = ("Makefile", "tb.v", "test.py", "tb_xinit.v", "smoke.trace", "smoke_e0.trace")
+TOP_FILES = ("run_top_checks.sh", "make_smoke_trace.py", "make_path_traces.py", "check_dly.py", "cells_bb.v")
+TEST_FILES = ("Makefile", "tb.v", "test.py", "hostlib.py", "test_paths.py", "tb_xinit.v", "smoke.trace", "smoke_e0.trace")
 STEP_TIMEOUT = 1200   # seconds of wall clock for one check set of one tree
 
 
@@ -221,7 +222,7 @@ def make_tree(mid, old, new):
     shutil.copy(os.path.join(ROOT, "info.yaml"), tree)
     shutil.copytree(os.path.join(ROOT, "src"), os.path.join(tree, "src"))
     os.makedirs(os.path.join(tree, "test"))
-    for name in TEST_FILES:
+    for name in TEST_FILES + tuple(sorted(glob.glob1(os.path.join(ROOT, "test"), "paths_*.trace"))):
         shutil.copy(os.path.join(ROOT, "test", name), os.path.join(tree, "test"))
     shutil.copytree(os.path.join(ROOT, "test", "models"), os.path.join(tree, "test", "models"))
     os.symlink(os.path.join(ROOT, "tools", "gpihost"), os.path.join(tree, "tools", "gpihost"))

@@ -1,0 +1,43 @@
+# path trace drive, written by tools/verify/top/make_path_traces.py (format: test/hostlib.py)
+reset
+19 10 00 00 0c 00 61 04 00 00 01 00 00 80 02 00 00 80 37 12
+19 10 00 04 0c 00 01 00 00 00 01 00 00 00 02 00 00 00 fd 5f
+23 10 00 08 10 00 00 00 00 00 01 00 00 00 02 00 00 00 2a 00 00 00 08 e3
+11 10 80 08 04 00 85 f0 ff 00 a2 d1
+11 10 c0 08 04 00 42 12 20 00 7d c0
+11 10 00 09 04 00 00 10 00 00 25 82
+11 10 40 09 04 00 aa aa 03 00 3d e2
+11 10 00 30 04 00 cc cc a0 00 a6 de
+11 10 18 30 04 00 aa aa 0c 00 8a 23
+11 10 20 30 04 00 aa aa 0e 00 b4 47
+11 10 30 30 04 00 f0 f0 00 0a 8f 29
+15 10 14 34 08 00 1e 00 00 00 21 00 00 00 02 28
+11 10 20 34 04 00 1f 00 00 00 61 47
+11 10 30 34 04 00 20 00 00 00 a4 f4
+23 10 80 34 10 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 3a 9d
+11 10 c0 34 04 00 00 00 00 00 de 37
+11 10 00 38 04 00 00 00 04 00 4b c9
+23 10 40 38 10 00 2c 00 00 00 2d 00 00 00 2e 00 00 00 2f 00 00 00 9c 6c
+11 10 60 38 04 00 40 00 00 00 64 29
+wait 150
+4 01 04 09 f2
+wait 20
+4 01 03 09 f5
+wait 200
+# waiting in A: s0 = 0, s1 = 1 released, s2 = 0
+chk 00 02 0f
+pins 01 00
+wait 100
+# input high: B, s0 = 1
+chk 01 f3 0f
+pins 00 00
+wait 50
+4 01 03 08 f4
+wait 200
+# input low, E0 stopped: it keeps the pins; the host reads the busy bits
+chk 01 f3 0f
+rd 04 00
+4 01 03 09 f5
+wait 200
+# E0 started again at slot 0: s0 = 0
+chk 00 02 0f
