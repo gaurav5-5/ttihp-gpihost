@@ -2,6 +2,9 @@
 // gp_pinmat.v - pad conditioning and the generic pin matrix.
 //   Inputs  (14 pads, p = {ui_in[5:0], uio_in[7:0]}): 2-flop synchroniser s1, s2 (reset 0), history h0, h1, and a
 //           3-sample spike filter filt (1 on {h1, h0, s2} = 111, 0 on 000, else hold). pi[p] = bypass[p] ? s2 : filt.
+//           bypass is a 14-bit latch word at cfg_addr 0x20 (waddr 0xE20, host word[13:0], reset value all ones). The latch
+//           stores its INVERSE, filt_en = ~bypass: the bridge inverts the data of a write to 0xE20 (gp_cfg_bridge pm_d), so
+//           the power-on clear, which writes 0, leaves every input bypassing the filter.
 //           A 1- or 2-clock spike never reaches filt (formal: tb/pinmat_od.sby).
 //   Engine inputs: e_s[4e+i] = pool[in_sel[e][5i+4:5i]], pool = {bo[7:0], 1'b1, 1'b0, pi[13:0]} (24 nets), index >= 24
 //           gives 0. in_sel: three 20-bit latch words at cfg_addr 0x00..0x02 (waddr 0xE00..0xE02).
@@ -28,9 +31,8 @@ module gp_pinmat #(
     output reg  [7:0]  uio_out,
     output reg  [7:0]  uio_oe,
     output reg  [5:0]  pin_out,
-    input  wire [13:0] cfg_filt_bypass,
     input  wire        cfg_we,
-    input  wire [4:0]  cfg_addr,
+    input  wire [5:0]  cfg_addr,
     input  wire [31:0] cfg_wdata,
     input  wire [19:0] cfg_wdr,
     input  wire        cfg_clr,
@@ -55,7 +57,8 @@ module gp_pinmat #(
             filt <= (h1 & h0 & s2) | (filt & (h1 | h0 | s2));
         end
     end
-    assign pi = (cfg_filt_bypass & s2) | (~cfg_filt_bypass & filt);
+    wire [13:0] filt_en;                    // ~bypass, a latch word at cfg_addr 0x20 (data cfg_wdr[13:0] is already inverted)
+    assign pi = (~filt_en & s2) | (filt_en & filt);
     // ---- configuration words ----
     wire [59:0] in_sel;                     // {E2, E1, E0} x 4 x 5 bits
     wire [47:0] uio_cfg;                    // per uio pad {cfg_od, out_sel[4:0]}
@@ -66,6 +69,8 @@ module gp_pinmat #(
             ce_wcfg #(.W(20), .LAT(1)) u_in (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == g)), .clr(cfg_clr),
                                              .d(20'd0), .dq(cfg_wdr), .q(in_sel[g * 20 +: 20]));
         end
+        ce_wcfg #(.W(14), .LAT(1)) u_byp (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == 32)), .clr(cfg_clr),
+                                          .d(14'd0), .dq(cfg_wdr[13:0]), .q(filt_en));
         for (g = 0; g < 8; g = g + 1) begin : g_uio
             ce_wcfg #(.W(6), .LAT(1)) u_cfg (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == 16 + g)),
                                              .clr(cfg_clr), .d(6'd0), .dq({cfg_wdr[7], cfg_wdr[4:0]}),
@@ -87,12 +92,12 @@ module gp_pinmat #(
             uo_en   <= 6'd0;
         end else if (cfg_we) begin
             for (k = 0; k < 8; k = k + 1) begin
-                if ((cfg_addr[4:3] == 2'b10) && (cfg_addr[2:0] == k[2:0])) begin      // 0x10 + i
+                if ((cfg_addr[5:3] == 3'b010) && (cfg_addr[2:0] == k[2:0])) begin     // 0x10 + i
                     oe_mode[k * 2 +: 2] <= cfg_wdata[6:5];
                 end
             end
             for (k = 0; k < 6; k = k + 1) begin
-                if ((cfg_addr[4:3] == 2'b11) && (cfg_addr[2:0] == k[2:0])) begin      // 0x18 + i
+                if ((cfg_addr[5:3] == 3'b011) && (cfg_addr[2:0] == k[2:0])) begin     // 0x18 + i
                     uo_en[k] <= cfg_wdata[6];
                 end
             end
@@ -171,6 +176,31 @@ module gp_pinmat #(
         if (rst_n) begin
             cover (f_od_q[0] && uio_oe[0] && !uio_out[0]);
             cover (f_od_q[0] && !uio_oe[0]);
+        end
+    end
+    // spike filter: with the filter on for pad p now and at the last rising edge (filt_en is the inverse of the bypass word),
+    // pi[p] changes only after the pad was sampled at the new level at 3 consecutive rising edges (the 3rd, 4th and 5th
+    // before the change, the 2-flop synchroniser accounting for the first two). So a 1- or 2-clock spike never reaches pi.
+    // The pad samples of the last five rising edges are s1 (newest), s2, h0, h1 and f_h2.
+    reg [13:0] f_h2, f_pi_q, f_en_q;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            f_h2 <= 14'd0; f_pi_q <= 14'd0; f_en_q <= 14'd0;
+        end else begin
+            f_h2 <= h1; f_pi_q <= pi; f_en_q <= filt_en;
+        end
+    end
+    integer f_p;
+    always @* begin
+        if (rst_n) begin
+            for (f_p = 0; f_p < 14; f_p = f_p + 1) begin
+                if (filt_en[f_p] && f_en_q[f_p] && (pi[f_p] != f_pi_q[f_p])) begin
+                    assert (h0[f_p] == pi[f_p] && h1[f_p] == pi[f_p] && f_h2[f_p] == pi[f_p]);
+                end
+            end
+            // non-vacuity: the filter does pass a 3-sample pulse (rise and fall) on pad 0
+            cover (filt_en[0] && f_en_q[0] && pi[0] && !f_pi_q[0]);
+            cover (filt_en[0] && f_en_q[0] && !pi[0] && h0[0] && !h1[0] && !f_h2[0]);
         end
     end
 `endif

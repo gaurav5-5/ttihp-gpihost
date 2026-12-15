@@ -17,7 +17,7 @@ module tb_pinmat;
     // ---- stimulus ----
     reg  [7:0]  uio_in = 8'd0;
     reg  [5:0]  pin_in = 6'd0;
-    reg  [13:0] bypass = 14'h3FFF;
+    reg  [13:0] bypass = 14'h3FFF;   // the model's glitch-filter bypass word (the DUT's is a latch word at cfg_addr 0x20)
     reg  [11:0] pout_d = 12'd0, poe_d = 12'd0, pout = 12'd0, poe = 12'd0;
     reg  [7:0]  bo = 8'd0;
     wire [7:0]  uio_out, uio_oe;
@@ -27,14 +27,14 @@ module tb_pinmat;
 
     // ---- bridge front model: registered write port, staged latch data, sweep ----
     reg         w_next = 1'b0;
-    reg  [4:0]  a_next = 5'd0;
+    reg  [5:0]  a_next = 6'd0;
     reg  [31:0] d_next = 32'd0;
     reg         cfg_we, nclr;
-    reg  [4:0]  cfg_addr;
+    reg  [5:0]  cfg_addr;
     reg  [31:0] cfg_wdata;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            cfg_we <= 1'b0; cfg_addr <= 5'd0; cfg_wdata <= 32'd0; nclr <= 1'b0;
+            cfg_we <= 1'b0; cfg_addr <= 6'd0; cfg_wdata <= 32'd0; nclr <= 1'b0;
         end else begin
             nclr   <= 1'b1;
             cfg_we <= w_next && nclr;
@@ -43,12 +43,14 @@ module tb_pinmat;
     end
     wire        cfg_clr = !nclr;
     wire [19:0] cfg_wdr;
-    gp_wdr_stage #(.W(20), .WDR_MODE(1)) u_st (.clk(clk), .rst_n(rst_n), .d(cfg_wdata[19:0]), .q(cfg_wdr));
+    // the bridge inverts bits 13:0 of a write to 0xE20 (cfg_addr 0x20): the pin matrix stores the bypass word inverted
+    gp_wdr_stage #(.W(20), .WDR_MODE(1)) u_st (.clk(clk), .rst_n(rst_n), .d({cfg_wdata[19:14], cfg_wdata[13:0] ^ {14{cfg_addr[5]}}}),
+                                               .q(cfg_wdr));
 
     gp_pinmat #(.FAST_PAD(FAST)) dut (
         .clk(clk), .rst_n(rst_n),
         .uio_in(uio_in), .pin_in(pin_in), .uio_out(uio_out), .uio_oe(uio_oe), .pin_out(pin_out),
-        .cfg_filt_bypass(bypass), .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .cfg_wdr(cfg_wdr),
+        .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .cfg_wdr(cfg_wdr),
         .cfg_clr(cfg_clr),
         .e_pout_d(pout_d), .e_poe_d(poe_d), .e_pout(pout), .e_poe(poe), .bo(bo),
         .pi(pi), .e_s(e_s)
@@ -99,6 +101,7 @@ module tb_pinmat;
             for (mp = 0; mp < 8; mp = mp + 1) m_oem[mp] = 2'd0;
             for (mp = 0; mp < 14; mp = mp + 1) m_osel[mp] = 5'd0;   // cleared by the sweep in the first clock
             for (mp = 0; mp < 3; mp = mp + 1) m_insel[mp] = 20'd0;
+            bypass = 14'h3FFF;                                      // cleared by the sweep in the first clock
         end else begin
             // pads from the current configuration (blocking: the order below is the order of evaluation)
             m_od_used = m_od;
@@ -116,7 +119,8 @@ module tb_pinmat;
             m_h1 = m_h0; m_h0 = m_s2; m_s2 = m_s1; m_s1 = {pin_in, uio_in};
             // configuration written in the cycle that ends here
             if (cfg_we) begin
-                if (cfg_addr <= 5'd2) m_insel[cfg_addr] = cfg_wdr;
+                if (cfg_addr == 6'h20) bypass = cfg_wdata[13:0];
+                if (cfg_addr <= 6'd2) m_insel[cfg_addr] = cfg_wdr;
                 if (cfg_addr >= 5'h10 && cfg_addr <= 5'h17) begin
                     m_osel[cfg_addr - 5'h10] = cfg_wdr[4:0];
                     m_od[cfg_addr - 5'h10]   = cfg_wdr[7];
@@ -149,7 +153,7 @@ module tb_pinmat;
         end
     endtask
     // config write: one write cycle, then one clock for the latch to take it
-    task pwr; input [4:0] a; input [31:0] d;
+    task pwr; input [5:0] a; input [31:0] d;
         begin w_next = 1'b1; a_next = a; d_next = d; tick; w_next = 1'b0; tick; end
     endtask
 
@@ -239,7 +243,7 @@ module tb_pinmat;
         uio_in[3] = 1'b0; uio_in[4] = 1'b1; tick; uio_in[4] = 1'b0;
         tick; expect("PM3 bypass: 1-clock spike on ch4 passes (2 clocks later)", pi[4], 1'b1);
         tick; expect("PM3 bypass: 1-clock spike on ch4 lasts 1 clock", pi[4], 1'b0);
-        bypass = 14'h3FFF & ~14'h0808;                           // filter on ch 3 (uio_in[3]) and ch 11 (ui_in[3])
+        pwr(6'h20, {18'd0, 14'h3FFF & ~14'h0808});              // filter on ch 3 (uio_in[3]) and ch 11 (ui_in[3])
         repeat (8) tick;
         expect("PM3 filter: idle low", {pi[11], pi[3]}, 2'b00);
         for (k = 1; k <= 2; k = k + 1) begin                    // 1- and 2-clock spikes are rejected
@@ -266,7 +270,7 @@ module tb_pinmat;
             expect("PM3 filter: short low glitch rejected", {k[7:0], nhi[7:0]}, {k[7:0], 8'd0});
         end
         uio_in[3] = 1'b0; repeat (8) tick;
-        bypass = 14'h3FFF;
+        pwr(6'h20, 32'h00003FFF);
         cmp_model("PM3");
 
         // ---- PM4 in_sel: every engine input can take each of the 24 pool sources; 24..31 give 0 ----
@@ -378,10 +382,11 @@ module tb_pinmat;
             uio_in = uio_in ^ ($random & $random);                  // each pad bit flips with probability 1/4
             pin_in = pin_in ^ ($random & $random);
             pout_d = $random; poe_d = $random; pout = $random; poe = $random; bo = $random;
-            if (r[9:0] == 10'd0) bypass = $random;
             w_next = (r[13:11] == 3'd0);
             k = r[20:16];
             if (k < 3) a_next = k; else if (k < 30) a_next = 5'h10 + (k % 14); else a_next = 5'h03 + 5'h1B * (k & 1);
+            if (r[9:0] == 10'd0) begin w_next = 1'b1; a_next = 6'h20; end   // the bypass word
+            if (r[9:5] == 5'd1) begin w_next = 1'b1; a_next = 6'h21 + (r[20:16] % 31); end   // 0x21..0x3F: no word there, nothing may change
             d_next = $random;
             if (r[23:21] != 3'd0) d_next[4:0] = d_next[4:0] % 22;  // mostly valid sources
             tick;
@@ -393,7 +398,7 @@ module tb_pinmat;
 
         // ---- PM10 reset values of the synchroniser (s1, s2) and the filter (reset 0), pads held high: pi is 0
         //      during reset and after the first clock, 1 after the second (bypass); with the filter, 0 until the fifth ----
-        uio_in = 8'hFF; pin_in = 6'h3F; bypass = 14'h3FFF;
+        uio_in = 8'hFF; pin_in = 6'h3F;
         #1 rst_n = 1'b0; #1;
         expect("PM10 bypass: pi 0 at reset, pads high", pi, 14'h0000);
         repeat (3) tick;
@@ -401,17 +406,19 @@ module tb_pinmat;
         #2 rst_n = 1'b1; #2;
         tick; expect("PM10 bypass: pi 0 after the first clock", pi, 14'h0000);
         tick; expect("PM10 bypass: pi 1 after the second clock", pi, 14'h3FFF);
-        bypass = 14'h0000;
         #1 rst_n = 1'b0; #1;
         expect("PM10 filter: pi 0 at reset, pads high", pi, 14'h0000);
         repeat (3) tick;
         expect("PM10 filter: pi 0 during reset with the clock running", pi, 14'h0000);
         #2 rst_n = 1'b1; #2;
-        for (k = 1; k <= 4; k = k + 1) begin
-            tick; expect("PM10 filter: pi 0 in the first four clocks", {k[3:0], pi}, {k[3:0], 14'h0000});
-        end
+        // the filter can be switched on at the earliest by the first write after the sweep clock: the word is stored at clock 3
+        // (the clear sweep leaves every input bypassing the filter until then). From there the filter state is its reset state:
+        // pi is 0 at clocks 3 and 4 and 1 after the fifth clock.
+        tick;                                                   // clock 1: the sweep
+        pwr(6'h20, 32'h00000000);                               // clocks 2 and 3
+        expect("PM10 filter: pi 0 at clock 3 (filter reset state)", pi, 14'h0000);
+        tick; expect("PM10 filter: pi 0 at clock 4", pi, 14'h0000);
         tick; expect("PM10 filter: pi 1 after the fifth clock", pi, 14'h3FFF);
-        bypass = 14'h3FFF;
 
         if (errors == 0) $display("RESULT: PASS (0 errors, %0d checks)", nchk);
         else             $display("RESULT: FAIL (%0d errors)", errors);

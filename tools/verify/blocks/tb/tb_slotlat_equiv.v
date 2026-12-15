@@ -70,15 +70,24 @@ module tb_slotlat_equiv;
     wire [15:0] dut_lfsr;
     wire        dut_rhit, dut_etrans, dut_tlu;
     wire [3:0]  dut_ridx;
-    wire [79:0] dut_rtgt;
     wire [7:0]  dut_tlu_addr;
 
     wire [4:0]  dut_slot_nxt;
     wire        dut_fail, dut_m2;
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
     ce_slotlat #(.SA(5), .LCLR(1)) u_dut_mem (
         .clk(clk), .rst_n(rst_n),
         .c_slot_nxt(dut_slot_nxt), .c_word(dut_sword),
-        .cfg_we(dut_we && !c_run_in), .cfg_addr(cfg_addr), .wdr_in(wdr_neg),
+        .cfg_we(dut_we && !c_run_in), .cfg_addr(cfg_addr), .wdr_in(wdr_neg), .clr_in(clr_tb),
         .busy(dut_busy)
     );
 
@@ -87,14 +96,14 @@ module tb_slotlat_equiv;
         .LC(1), .LCLR(1), .WEXT(1), .FLOP_MV(0)
     ) u_dut_core (
         .clk(clk), .rst_n(rst_n),
-        .c_run_in(c_run_in), .soft_rst(soft_rst), .wdr_in(wdr_neg),
+        .c_run_in(c_run_in), .soft_rst(soft_rst), .wdr_in(wdr_neg), .clr_in(clr_tb),
         .s(s_in), .pout(dut_pout), .poe(dut_poe), .pout_d(dut_pout_d), .poe_d(dut_poe_d),
         .slot_addr(dut_slot), .slot_word(dut_sword),
         .cfg_we(dut_we && !c_run_in), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
         .fifo_ready(fifo_ready), .tx_word(tx_word), .peer_in(peer_in),
         .tx_pull(dut_tx_pull), .rx_push(dut_rx_push), .rx_word(dut_rx_word),
         .flag0(dut_flag0), .lfsr_val(dut_lfsr), .dbg_match2(dut_dbg), .o_fail(dut_fail), .o_match2(dut_m2),
-        .o_rhit(dut_rhit), .o_etrans(dut_etrans), .o_ridx(dut_ridx), .o_rtgt(dut_rtgt), .o_slot_nxt(dut_slot_nxt),
+        .o_rhit(dut_rhit), .o_etrans(dut_etrans), .o_ridx(dut_ridx), .i_scan_row(4'd0), .o_scan_tgt(), .o_slot_nxt(dut_slot_nxt),
         .o_tlu(dut_tlu), .o_tlu_addr(dut_tlu_addr), .tlu_vld(1'b0), .tlu_word(32'd0)
     );
 

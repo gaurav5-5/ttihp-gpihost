@@ -33,7 +33,6 @@ module tb_host_race;
     wire [3:0]  blk_we, run_ctrl, blk_run, soft_rst;
     wire [2:0]  fifo_flush, rx_pop, tx_push, tx_full, tx_empty, rx_ovf, tx_ovf, eng_fifo_ready;
     wire [5:0]  pipe_cfg;
-    wire [13:0] cfg_filt_bypass;
     wire [95:0] rx_head, eng_tx_word;
     wire [8:0]  tx_cnt, rx_cnt;
     gp_host_link hl (
@@ -48,7 +47,7 @@ module tb_host_race;
         .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .blk_we(blk_we), .pm_we(pm_we), .cfg_clr(cfg_clr),
         .e0_wdr(), .e1_wdr(), .e2_wdr(), .bx_wdr(), .pm_wdr(),
         .run_ctrl(run_ctrl), .blk_run(blk_run), .soft_rst(soft_rst), .fifo_flush(fifo_flush), .rx_pop(rx_pop),
-        .tx_push(tx_push), .pipe_cfg(pipe_cfg), .cfg_filt_bypass(cfg_filt_bypass),
+        .tx_push(tx_push), .pipe_cfg(pipe_cfg),
         .rx_head(rx_head), .tx_cnt(tx_cnt), .rx_cnt(rx_cnt), .tx_full(tx_full), .tx_empty(tx_empty),
         .rx_ovf(rx_ovf), .tx_ovf(tx_ovf), .busy(4'd0), .pi(14'd0), .bx_bo(8'd0),
         .e_lfsr(48'd0), .e_flag0(3'd0), .e_fail(3'd0), .e_rxsr(96'd0)

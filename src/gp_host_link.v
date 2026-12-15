@@ -130,8 +130,7 @@ module gp_host_link (
     reg [2:0]  bit_idx;
     reg [6:0]  shift;         // the 7 bits received so far
     reg [2:0]  byte_cnt;      // counts bytes after opcode (1..4 for header)
-    reg [7:0]  opcode;
-    reg [15:0] addr_reg;
+    reg        op_alt;        // 1 for REG_READ (0x02) and BLOCK_READ (0x11), 0 for REG_WRITE (0x01) and BLOCK_LOAD (0x10)
     reg [15:0] len_left;      // BLOCK_LOAD: data bytes left; BLOCK_READ: data bytes still to fetch
     reg [15:0] crc_acc;       // receive CRC; during a BLOCK_READ answer, the CRC over the data sent so far
     reg [8:0]  sample_div;    // 9 bits: at most N - 1 + N/2 <= 381
@@ -164,7 +163,7 @@ module gp_host_link (
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state <= ST_IDLE; bit_idx <= 3'd0; shift <= 7'd0; byte_cnt <= 3'd0;
-            opcode <= 8'd0; reg_addr <= 8'd0; addr_reg <= 16'd0; len_left <= 16'd0;
+            op_alt <= 1'b0; reg_addr <= 8'd0; len_left <= 16'd0;
             crc_acc <= 16'hFFFF; sample_div <= 9'd0; crc_phase <= 1'b0;
             resp <= 8'd0; resp_idx <= 4'd0;
             last_ok <= 1'b0; crc_err <= 1'b0;
@@ -216,7 +215,7 @@ module gp_host_link (
                     bit_idx <= 3'd0;
                     case (state)
                         ST_OP: begin
-                            opcode   <= rx_byte;
+                            op_alt   <= rx_byte[1] | (rx_byte[0] & rx_byte[4]);
                             byte_cnt <= 3'd1;
                             crc_acc  <= crc_nxt;          // crc_acc is 0xFFFF here (set at frame start)
                             case (rx_byte)
@@ -233,7 +232,7 @@ module gp_host_link (
                             if (byte_cnt == 3'd1) begin
                                 reg_addr <= rx_byte;
                                 byte_cnt <= 3'd2;
-                                if (opcode == 8'h02) begin
+                                if (op_alt) begin
                                     if (rx_byte == 8'h00) begin
                                         resp <= div_reg;
                                     end else if (rx_byte == 8'h01) begin
@@ -279,17 +278,16 @@ module gp_host_link (
                             crc_acc  <= crc_nxt;
                             byte_cnt <= byte_cnt + 3'd1;
                             case (byte_cnt)
-                                3'd1: addr_reg[7:0]  <= rx_byte;
-                                3'd2: addr_reg[15:8] <= rx_byte;
+                                3'd1: mem_addr[7:0]  <= rx_byte;
+                                3'd2: mem_addr[15:8] <= rx_byte;
                                 3'd3: len_left[7:0]  <= rx_byte;
                                 3'd4: begin
                                     len_left[15:8] <= rx_byte;
-                                    if (opcode == 8'h11) begin
+                                    if (op_alt) begin
                                         state <= ST_CRC;              // BLOCK_READ: the header CRC follows
                                     end else if ({rx_byte, len_left[7:0]} == 16'h0000) begin
                                         state <= ST_CRC;
                                     end else begin
-                                        mem_addr <= addr_reg;
                                         state    <= ST_DAT;
                                     end
                                 end
@@ -313,11 +311,10 @@ module gp_host_link (
                                 state    <= ST_RESP;
                                 if (crc_nxt == 16'h0000) begin
                                     last_ok <= 1'b1; crc_err <= 1'b0;
-                                    if (opcode == 8'h11) begin
+                                    if (op_alt) begin
                                         // BLOCK_READ with a good header: stream data, CRC, A5
                                         rd_mode  <= 1'b1;
                                         crc_acc  <= 16'hFFFF;
-                                        mem_addr <= addr_reg;
                                         if (len_left == 16'd0) begin
                                             resp    <= 8'hFF;             // crc_hi of no data
                                             rd_tail <= 3'd1;

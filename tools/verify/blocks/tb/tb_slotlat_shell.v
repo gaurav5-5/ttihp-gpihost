@@ -106,6 +106,17 @@ module tb_slotlat_shell;
         .o_tlu(ref_tlu), .o_tlu_addr(ref_tlu_addr), .tlu_vld(1'b0), .tlu_word(32'd0)
     );
 
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
+
     // ---- DUT
     wire [4:0]  dut_slot;
     wire [36:0] dut_sword;
@@ -115,7 +126,6 @@ module tb_slotlat_shell;
     wire [15:0] dut_lfsr;
     wire        dut_rhit, dut_etrans, dut_tlu;
     wire [3:0]  dut_ridx;
-    wire [79:0] dut_rtgt;
     wire [7:0]  dut_tlu_addr;
     wire        dut_we = cfg_we && !c_run_in && (cfg_addr != 10'h24C);   // the shell: gated by "stopped", 0x24C not forwarded
 
@@ -125,7 +135,7 @@ module tb_slotlat_shell;
         .clk(clk), .rst_n(rst_n),
         .c_run_in(c_run_in), .soft_rst(soft_rst),
         .s(s_in), .pout(dut_pout), .poe(dut_poe), .pout_d(dut_pout_d), .poe_d(dut_poe_d),
-        .cfg_we(dut_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .wdr_in(wdr),
+        .cfg_we(dut_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .wdr_in(wdr), .clr_in(clr_tb),
         .fifo_ready(fifo_ready), .tx_word(tx_word), .peer_in(peer_in),
         .tx_pull(dut_tx_pull), .rx_push(dut_rx_push), .rx_word(dut_rx_word),
         .flag0(dut_flag0), .lfsr_val(dut_lfsr), .o_fail(dut_fail), .o_match2(dut_match2)
@@ -135,7 +145,6 @@ module tb_slotlat_shell;
     assign dut_rhit     = u_dut.rhit;
     assign dut_etrans   = u_dut.etrans;
     assign dut_ridx     = u_dut.ridx;
-    assign dut_rtgt     = u_dut.rtgt;
     assign dut_tlu      = u_dut.tlu;
     assign dut_tlu_addr = u_dut.tlu_addr;
     assign dut_busy     = u_dut.busy;
@@ -145,20 +154,20 @@ module tb_slotlat_shell;
     ce_slotlat #(.SA(5), .LCLR(1)) u_dut_mem (
         .clk(clk), .rst_n(rst_n),
         .c_slot_nxt(dut_slot_nxt), .c_word(dut_sword),
-        .cfg_we(dut_we), .cfg_addr(cfg_addr), .wdr_in(wdr),
+        .cfg_we(dut_we), .cfg_addr(cfg_addr), .wdr_in(wdr), .clr_in(clr_tb),
         .busy(dut_busy)
     );
     ce_core #(.SA(5), .A1(1), .A2(1), .A3(1), .A4(1), .A5(1), .LF16(0), .A6(0),
               .LC(1), .LCLR(1), .WEXT(1), .FLOP_MV(`TB_FLOP_MV)) u_dut_core (
         .clk(clk), .rst_n(rst_n),
-        .c_run_in(c_run_in), .soft_rst(soft_rst), .wdr_in(wdr),
+        .c_run_in(c_run_in), .soft_rst(soft_rst), .wdr_in(wdr), .clr_in(clr_tb),
         .s(s_in), .pout(dut_pout), .poe(dut_poe), .pout_d(dut_pout_d), .poe_d(dut_poe_d),
         .slot_addr(dut_slot), .slot_word(dut_sword),
         .cfg_we(dut_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
         .fifo_ready(fifo_ready), .tx_word(tx_word), .peer_in(peer_in),
         .tx_pull(dut_tx_pull), .rx_push(dut_rx_push), .rx_word(dut_rx_word),
         .flag0(dut_flag0), .lfsr_val(dut_lfsr), .dbg_match2(dut_dbg), .o_fail(dut_fail), .o_match2(dut_match2),
-        .o_rhit(dut_rhit), .o_etrans(dut_etrans), .o_ridx(dut_ridx), .o_rtgt(dut_rtgt), .o_slot_nxt(dut_slot_nxt),
+        .o_rhit(dut_rhit), .o_etrans(dut_etrans), .o_ridx(dut_ridx), .i_scan_row(4'd0), .o_scan_tgt(), .o_slot_nxt(dut_slot_nxt),
         .o_tlu(dut_tlu), .o_tlu_addr(dut_tlu_addr), .tlu_vld(1'b0), .tlu_word(32'd0)
     );
 `endif

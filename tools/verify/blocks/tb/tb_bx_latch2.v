@@ -39,11 +39,21 @@ module tb_bx_latch2;
 
     wire [7:0] bo;
     wire [5:0] peer_sel;
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
 
     bx_block u_dut (
         .clk(clk), .rst_n(rst_n),
         .bx_run(bx_run), .soft_rst(soft_rst),
-        .cfg_we(cfg_we && !bx_run), .cfg_addr(cfg_addr), .cfg_wdata(wdr_pos), .wdr_in(wdr_neg),
+        .cfg_we(cfg_we && !bx_run), .cfg_addr(cfg_addr), .cfg_wdata(wdr_pos), .wdr_in(wdr_neg), .clr_in(clr_tb),
         .pi(pi), .eng(eng),
         .bo(bo), .peer_sel(peer_sel)
     );

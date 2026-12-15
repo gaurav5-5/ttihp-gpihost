@@ -28,7 +28,7 @@ The script finds the repository root from its own location and reads the design 
 | 3. Formal | `pinmat_od.sby`: k-induction proof that an open-drain pad never drives high and that 1- and 2-clock spikes never pass the filter (FAST_PAD 1 and 0), plus non-vacuity covers. |
 | 4. Lint | `verilator --lint-only -Wall` per module and parameter value. A warning counts as a failure. |
 | 5. Pre-synthesis check | The yosys sequence the hardening flow runs first (`read_verilog -DSYNTHESIS`, `hierarchy -check`, `proc`, `check`), once per shell top. Any reported problem counts as a failure. |
-| 6. Mutants | `run_mutants.sh`: 137 one-line faults. Each is applied to a copy of an `src/` file and run against that module's testbenches. Every mutant must be killed. |
+| 6. Mutants | `run_mutants.sh`: 152 one-line faults. Each is applied to a copy of an `src/` file and run against that module's testbenches. Every mutant must be killed. |
 
 ## Host rules on HOST_FRM_N
 
@@ -46,7 +46,7 @@ Helper files:
 - `host_bfm.vh`: the host bus-functional model, written from the protocol description.
 - `host_link_o8_wrap.v`: the adapter that lets the base host-link testbenches drive `gp_host_link`.
 - `sg13cmos5l_dlygate4sd3_1.v`: a behavioural model of the delay cell.
-- `pinmat_od_fv.v`: the formal harness.
+- `pinmat_od_fv.v`: the formal harness (the open-drain and spike-filter assertions and covers sit in `src/gp_pinmat.v` under `ifdef FORMAL`, because the filter-enable word is a latch word inside the block).
 
 ## Tools
 

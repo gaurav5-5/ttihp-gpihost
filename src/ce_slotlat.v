@@ -14,7 +14,7 @@
 //   Every word is a latch word (ce_wcfg LAT = 1: one clock gate per word). The data is wdr_in, the chip shell's staged
 //   write data: stable over the high phase of the clock after the write cycle and at its falling edge. cfg_we arrives
 //   already gated by "engine stopped"; this module does not gate it again.
-//   LCLR = 1: all words are opened in the first clock after reset (one flip-flop, nclr); the shell holds wdr_in at 0 in
+//   LCLR = 1: all words are opened in the first clock after reset (clr_in, the shell's nclr flip-flop); the shell holds wdr_in at 0 in
 //   that clock, so every slot reads 0 after reset. LCLR = 0: no sweep, words are undefined until written.
 // busy is 0 always: a latch write is never queued (the port exists so that the module can stand where ce_slotsram stands).
 module ce_slotlat #(
@@ -28,6 +28,7 @@ module ce_slotlat #(
     input  wire              cfg_we,
     input  wire [9:0]        cfg_addr,
     input  wire [31:0]       wdr_in,
+    input  wire              clr_in,     // the chip's power-on clear (bridge cfg_clr), read only with LCLR = 1
     output wire              busy
 );
 
@@ -38,15 +39,7 @@ module ce_slotlat #(
     wire cfg_clr;
     generate
         if (LCLR != 0) begin : g_c
-            reg nclr;
-            always @(posedge clk or negedge rst_n) begin
-                if (!rst_n) begin
-                    nclr <= 1'b0;
-                end else begin
-                    nclr <= 1'b1;
-                end
-            end
-            assign cfg_clr = !nclr;
+            assign cfg_clr = clr_in;
         end else begin : g_nc
             assign cfg_clr = 1'b0;
         end

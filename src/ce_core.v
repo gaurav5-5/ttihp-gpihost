@@ -44,7 +44,7 @@
 //   0x240 ctrl   [11:0] pre, [12] msb_first
 //   0x241 thr    [5:0] bit-count threshold
 //   0x242 match1 value  0x243 match1 mask  0x244 match2 value  0x245 match2 mask (A4)
-//   0x246 lfsr poly[15:0]  0x247 lfsr init[15:0]  0x248 lfsr residue[15:0]  0x249 lfsr [5:0] width, [6] msb_first
+//   0x246 lfsr poly[15:0]  0x247 lfsr init[15:0]  0x248 lfsr residue[15:0]  0x249 lfsr [5:0] width (1..16; above 16 works as 16), [6] msb_first
 //   0x24A run-length: base [2:0] limit; A2 [3:0] limit, [4] ones_only
 //   0x24B mode: [0] nrzi_en (A2), [1] rx_src (A3: drive-data source is the newest RX bit)
 //   0x24C run: [0] 1 = engine runs (0 holds it in slot 0)
@@ -101,6 +101,7 @@ module ce_core #(
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire [31:0]       cfg_wdata,  // read by flip-flop words only (with LC = 1: the row enable bits, and FLOP_MV words)
     input  wire [31:0]       wdr_in,     // read by latch words only (LC = 1 and WEXT = 1)
+    input  wire              clr_in,     // the chip's power-on clear (bridge cfg_clr), read only with LC = 1, WEXT = 1 and LCLR = 1
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire              fifo_ready,
     input  wire [31:0]       tx_word,
@@ -113,11 +114,12 @@ module ce_core #(
     output wire              dbg_match2,
     output wire              o_fail,
     output wire              o_match2,   // match 2 (A4), combinational from rx_sr; the chip top registers it for the bx_block eng bus
-    // for the SRAM slot table: which reaction row fired, and the row target fields
+    // for the SRAM slot table: which reaction row fired, and (scan port) the row target fields, read one row at a time
     output wire              o_rhit,
     output wire              o_etrans,
     output wire [3:0]        o_ridx,
-    output wire [16*SA-1:0]  o_rtgt,
+    input  wire [3:0]        i_scan_row, // the slot table's background scan asks for the target of this row (used only while stopped)
+    output wire [SA-1:0]     o_scan_tgt, // the target field of row i_scan_row, from the row-target selector of the core (valid while stopped)
     output wire [SA-1:0]     o_slot_nxt, // exact next-cycle value of slot register (drives ce_slotlat directly)
     // A6: table lookup request to the slot table's macro port (tied off when A6 = 0)
     output wire              o_tlu,
@@ -144,31 +146,24 @@ module ce_core #(
 
     // ---------------------------------------------------------------- configuration storage
     // LC = 0: every configuration word is a flip-flop word (ce_wreg: flip-flop + load multiplexer), as in the original.
-    // LC = 1: every word is a latch word behind its own clock gate (ce_wcfg -> ce_lgate + ce_lword). The write data is registered
+    // LC = 1: every word is a latch word behind its own clock gate (ce_wcfg -> ce_lgate + ce_lword; a reaction row, whose enable bit is a
+    //   flip-flop, has one gate for its two latch parts). The write data is registered
     //   ONCE for all words (wdr) at the clock edge that ends the write cycle, so a word shows its new value in the cycle after
     //   the write, as with flip-flops (nothing in the engine, the host protocol or the slot rule changes).
     //   Latches have no reset. LCLR = 1: every gate is open in the first clock after reset while wdr = 0, so each word reads 0
     //   after reset exactly as the flip-flop version does (cost: one flip-flop, an OR per gate, an AND per data bit).
     //   LCLR = 0: no clear; the run bit and the 16 row-enable bits stay flip-flops (reset to 0), every other word is undefined
     //   until the host writes it.
-    // WEXT = 1 takes the latch data from the port wdr_in; only the one-flop clear sweep (nclr) stays here.
+    // WEXT = 1 takes the latch data from the port wdr_in and the clear sweep from the port clr_in (the shell's one nclr flip-flop).
     localparam MVLAT = (FLOP_MV != 0) ? 0 : LC;
 
     wire [31:0] wd_q;
     wire        cfg_clr;
     generate
         if ((LC != 0) && (WEXT != 0)) begin : g_front_ext
-            reg nclr;
-            always @(posedge clk or negedge rst_n) begin
-                if (!rst_n) begin
-                    nclr <= 1'b0;
-                end else begin
-                    nclr <= 1'b1;
-                end
-            end
             assign wd_q = wdr_in;
             if (LCLR != 0) begin : g_c
-                assign cfg_clr = !nclr;
+                assign cfg_clr = clr_in;
             end else begin : g_nc
                 assign cfg_clr = 1'b0;
             end
@@ -223,14 +218,14 @@ module ce_core #(
                 ce_wcfg #(.W(RW), .LAT(LC)) u (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == AD)), .clr(cfg_clr),
                                                .d(cfg_wdata[RW-1:0]), .dq(wd_q[RW-1:0]), .q(row_flat[gi*RW +: RW]));
             end else begin : g_s
-                // the enable bit of the row (bit O_EN) is a flip-flop (reset 0, loaded from cfg_wdata), the rest of the row is latches
-                ce_wcfg #(.W(O_EN), .LAT(1)) ul (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == AD)), .clr(cfg_clr),
-                                                 .d(cfg_wdata[O_EN-1:0]), .dq(wd_q[O_EN-1:0]), .q(row_flat[gi*RW +: O_EN]));
+                // the enable bit of the row (bit O_EN) is a flip-flop (reset 0, loaded from cfg_wdata), the rest of the row is latches:
+                // the two latch parts (below and above the enable bit) share ONE clock gate
+                wire gclk;
+                ce_lgate ug (.clk(clk), .en((cfg_we && (cfg_addr == AD)) | cfg_clr), .gclk(gclk));
+                ce_lword #(.W(O_EN)) ul (.g(gclk), .d(wd_q[O_EN-1:0]), .q(row_flat[gi*RW +: O_EN]));
                 ce_wcfg #(.W(1), .LAT(0)) ue (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == AD)), .clr(cfg_clr),
                                               .d(cfg_wdata[O_EN]), .dq(wd_q[O_EN]), .q(row_flat[gi*RW + O_EN]));
-                ce_wcfg #(.W(RW-O_EN-1), .LAT(1)) uh (.clk(clk), .rst_n(rst_n), .we(cfg_we && (cfg_addr == AD)), .clr(cfg_clr),
-                                                      .d(cfg_wdata[RW-1:O_EN+1]), .dq(wd_q[RW-1:O_EN+1]),
-                                                      .q(row_flat[gi*RW + O_EN + 1 +: RW-O_EN-1]));
+                ce_lword #(.W(RW-O_EN-1)) uh (.g(gclk), .d(wd_q[RW-1:O_EN+1]), .q(row_flat[gi*RW + O_EN + 1 +: RW-O_EN-1]));
             end
         end
         for (gi = 0; gi < NPROG; gi = gi + 1) begin : g_cell
@@ -298,12 +293,19 @@ module ce_core #(
             assign c_nrzi = 1'b0;
         end else begin : g_rl4
             ce_wcfg #(.W(5), .LAT(LC)) u (.clk(clk), .rst_n(rst_n), .we(we_rlim), .clr(cfg_clr), .d(cfg_wdata[4:0]), .dq(wd_q[4:0]), .q({c_ones, c_rl4}));
-            ce_wcfg #(.W(1), .LAT(LC)) un (.clk(clk), .rst_n(rst_n), .we(we_mode), .clr(cfg_clr), .d(cfg_wdata[0]), .dq(wd_q[0]), .q(c_nrzi));
+            // the mode word 0x24B: nrzi_en [0] and, with A3, rx_src [1] are ONE word behind one clock gate
+            if (A3 == 0) begin : g_mode1
+                ce_wcfg #(.W(1), .LAT(LC)) un (.clk(clk), .rst_n(rst_n), .we(we_mode), .clr(cfg_clr), .d(cfg_wdata[0]), .dq(wd_q[0]), .q(c_nrzi));
+                assign c_rxsrc = 1'b0;
+            end else begin : g_mode2
+                ce_wcfg #(.W(2), .LAT(LC)) un (.clk(clk), .rst_n(rst_n), .we(we_mode), .clr(cfg_clr), .d(cfg_wdata[1:0]), .dq(wd_q[1:0]), .q({c_rxsrc, c_nrzi}));
+            end
             assign c_rl3 = 3'd0;
         end
-        if (A3 == 0) begin : g_nosrc
+        if ((A2 == 0) && (A3 == 0)) begin : g_nosrc
             assign c_rxsrc = 1'b0;
-        end else begin : g_src
+        end
+        if ((A2 == 0) && (A3 != 0)) begin : g_src
             ce_wcfg #(.W(1), .LAT(LC)) u (.clk(clk), .rst_n(rst_n), .we(we_mode), .clr(cfg_clr), .d(cfg_wdata[1]), .dq(wd_q[1]), .q(c_rxsrc));
         end
         if (A4 == 0) begin : g_nom2
@@ -557,8 +559,11 @@ module ce_core #(
         ract = 4'd0;
         ridx = 4'd0;
         for (r = 0; r < 16; r = r + 1) begin
-            if (rh_win[r]) begin
+            // while stopped (c_run = 0) no row hits (rh_v = 0), so the selector is free for the scan row of the slot table
+            if (rh_win[r] || (!c_run && (i_scan_row == r[3:0]))) begin
                 rtgt = rtgt | row_flat[r*RW +: SA];
+            end
+            if (rh_win[r]) begin
                 ract = ract | {((A6 != 0) ? row_flat[r*RW + O_A3] : 1'b0), row_flat[r*RW + O_ACT +: 3]};
                 ridx = ridx | r[3:0];
             end
@@ -572,11 +577,7 @@ module ce_core #(
     assign o_etrans   = etrans;
     assign o_ridx     = ridx;
     assign o_slot_nxt = (!c_run || soft_rst) ? {SA{1'b0}} : (rhit ? rtgt : (etrans ? w_next : slot));
-    generate
-        for (gi = 0; gi < 16; gi = gi + 1) begin : g_otgt
-            assign o_rtgt[gi*SA +: SA] = row_flat[gi*RW +: SA];
-        end
-    endgenerate
+    assign o_scan_tgt = rtgt;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -1073,8 +1074,8 @@ module ce_core #(
         end
     end
 
-    // LFSR (the measured lfsr_unit, unchanged). Width, polynomial, seed and residue are configuration.
-    // LF16 = 1 ties the width to 16 so that synthesis drops the upper 16 bits of the register (measurement variant).
+    // LFSR (lfsr_unit, a 16-bit register). Width (1..16; a larger value works as 16), polynomial, seed and residue are configuration.
+    // LF16 = 1 ties the width to 16 so that synthesis drops the width logic (measurement variant).
     wire [5:0] lwid_eff;
     generate
         if (LF16 == 0) begin : g_lwid_cfg
@@ -1083,16 +1084,16 @@ module ce_core #(
             assign lwid_eff = 6'd16;
         end
     endgenerate
-    wire [31:0] lreg;       // bits 31:16 are not read: the status port shows the low 16 bits
+    wire [15:0] lreg;
     wire        lf_valid;   // valid_flag of the cell, not needed
     lfsr_unit u_lfsr (
         .clk(clk), .rst_n(rst_n),
-        .cfg_width(lwid_eff), .cfg_poly({16'd0, c_poly}), .cfg_init({16'd0, c_init}),
-        .cfg_xorout({16'd0, c_res}), .cfg_msb_first(c_lmsb),
+        .cfg_width(lwid_eff), .cfg_poly(c_poly), .cfg_init(c_init),
+        .cfg_xorout(c_res), .cfg_msb_first(c_lmsb),
         .load_init(act_clr || act_seed || soft_rst), .data_bit_in(bit_x), .bit_en(rx_shift),
         .residue_eq(residue_eq), .\reg (lreg), .valid_flag(lf_valid)
     );
-    assign lfsr_val = lreg[15:0];
+    assign lfsr_val = lreg;
 
     generate
         if (A4 != 0 && A5 == 0) begin : g_dbg

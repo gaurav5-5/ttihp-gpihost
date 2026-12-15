@@ -152,6 +152,7 @@ sim_check() {   # sim_check <name> [-g STD] [-D ...]... <sources...>
         report FAIL "$name" "$(grep -m 1 '^FAIL' "$log") $(grep 'RESULT:' "$log" | tail -n 1) (log: out/log/sim_$nsim.log)"
     fi
 }
+sim_check "tb_lfsr_unit (16-bit LFSR, widths 0..16, catalogue CRCs)"  "$TB/tb_lfsr_unit.v" "$RTL/lfsr_unit.v"
 sim_check "tb_slotlat_shell"                                  "$TB/tb_slotlat_shell.v" $REF $CORE
 sim_check "tb_slotlat_shell FLOP_MV=1"                        -D TB_FLOP_MV=1 "$TB/tb_slotlat_shell.v" $REF $CORE
 sim_check "tb_slotlat_shell WDR_POS"                          -D TB_WDR_POS=1 "$TB/tb_slotlat_shell.v" $REF $CORE

@@ -32,7 +32,6 @@ module tb_a6_srst_race;
     wire [3:0]  run_ctrl, blk_run, soft_rst;
     wire [2:0]  fifo_flush, rx_pop, tx_push;
     wire [5:0]  pipe_cfg;
-    wire [13:0] cfg_filt_bypass;
 
     wire [1:0]  e_busy;
     wire [1:0]  e_flag0, e_fail;
@@ -47,7 +46,6 @@ module tb_a6_srst_race;
         .e0_wdr(e0_wdr), .e1_wdr(e1_wdr), .e2_wdr(e2_wdr), .bx_wdr(bx_wdr), .pm_wdr(pm_wdr),
         .run_ctrl(run_ctrl), .blk_run(blk_run), .soft_rst(soft_rst),
         .fifo_flush(fifo_flush), .rx_pop(rx_pop), .tx_push(tx_push), .pipe_cfg(pipe_cfg),
-        .cfg_filt_bypass(cfg_filt_bypass),
         .rx_head(96'd0), .tx_cnt(9'd0), .rx_cnt(9'd0), .tx_full(3'd0), .tx_empty(3'b111),
         .rx_ovf(3'd0), .tx_ovf(3'd0),
         .busy({2'b00, e_busy}), .pi(14'd0), .bx_bo(8'd0),
@@ -74,7 +72,8 @@ module tb_a6_srst_race;
             wire [37:0] sword;
             wire        rhit, etrans, tlu, t_vld, pull, push, dbg;
             wire [3:0]  ridx, pout, poe, pout_d, poe_d;
-            wire [95:0] rtgt;
+            wire [3:0]  scan_row;
+            wire [5:0]  scan_tgt;
             wire [7:0]  tlu_addr;
             wire [31:0] t_word;
             wire [31:0] wdr = (g == 0) ? e0_wdr : e1_wdr;
@@ -83,20 +82,20 @@ module tb_a6_srst_race;
             wire [15:0] lfv;
 
             ce_core #(.SA(6), .A1(1), .A2(1), .A3(1), .A4(1), .A5(1), .LF16(0), .LC(1), .LCLR(1), .A6(1), .WEXT(1), .FLOP_MV(0)) u_core (
-                .clk(clk), .rst_n(rst_n), .c_run_in(blk_run[g]), .soft_rst(soft_rst[g]), .wdr_in(wdr),
+                .clk(clk), .rst_n(rst_n), .c_run_in(blk_run[g]), .soft_rst(soft_rst[g]), .wdr_in(wdr), .clr_in(cfg_clr),
                 .s(sin), .pout(pout), .poe(poe), .pout_d(pout_d), .poe_d(poe_d),
                 .slot_addr(slot), .slot_word(sword),
                 .cfg_we(blk_we[g]), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
                 .fifo_ready(fifo_rdy[g]), .tx_word(32'h11223344), .peer_in(1'b0),
                 .tx_pull(pull), .rx_push(push), .rx_word(rxw),
                 .flag0(e_flag0[g]), .lfsr_val(lfv), .dbg_match2(dbg), .o_fail(e_fail[g]), .o_match2(),
-                .o_rhit(rhit), .o_etrans(etrans), .o_ridx(ridx), .o_rtgt(rtgt), .o_slot_nxt(),
+                .o_rhit(rhit), .o_etrans(etrans), .o_ridx(ridx), .i_scan_row(scan_row), .o_scan_tgt(scan_tgt), .o_slot_nxt(),
                 .o_tlu(tlu), .o_tlu_addr(tlu_addr), .tlu_vld(t_vld), .tlu_word(t_word)
             );
 
             ce_slotsram #(.EN(g), .LK(1), .AW(8), .SL(64), .A6(1)) u_mem (
                 .clk(clk), .rst_n(rst_n), .c_run(blk_run[g]),
-                .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot), .c_rtgt(rtgt), .c_word(sword),
+                .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot), .c_scan_tgt(scan_tgt), .o_scan_row(scan_row), .c_word(sword),
                 .cfg_we(blk_we[g]), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
                 .rq_hi(rq_hi[g]), .rq_lo(rq_lo[g]), .rq_we(rq_we[g]),
                 .rq_addr(rq_addr[g*8 +: 8]), .rq_din(rq_din[g*32 +: 32]), .rq_bm(rq_bm[g*32 +: 32]),

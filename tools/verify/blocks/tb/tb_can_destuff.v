@@ -33,13 +33,23 @@ module tb_can_destuff;
         if (!rst_n) wdr_neg <= 32'd0;
         else        wdr_neg <= cfg_wdata;
     end
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
 
     ce_eng_lat #(.SA(5), .LCLR(1), .FLOP_MV(0)) dut (
         .clk(clk), .rst_n(rst_n),
         .c_run_in(c_run), .soft_rst(soft_rst),
         .s(s),
         .pout(pout), .poe(poe), .pout_d(pout_d), .poe_d(poe_d),
-        .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .wdr_in(wdr_neg),
+        .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .wdr_in(wdr_neg), .clr_in(clr_tb),
         .fifo_ready(1'b0), .tx_word(32'd0), .peer_in(1'b0),
         .tx_pull(tx_pull), .rx_push(rx_push), .rx_word(rx_word),
         .flag0(flag0), .lfsr_val(lfsr_val),

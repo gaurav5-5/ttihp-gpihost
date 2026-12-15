@@ -130,7 +130,11 @@ H5 @@ gp_host_link.v @@ host @@ if (len_left != 16'd0) begin @@ if (len_left > 1
 H6 @@ gp_host_link.v @@ host @@ (rx_byte <= 8'h07); @@ (rx_byte <= 8'h06); @@ REG_READ 0x07 not bridged
 H7 @@ gp_host_link.v @@ host @@ 3'd2:    resp <= 8'hA5; @@ 3'd2:    resp <= 8'h5A; @@ BLOCK_READ trailer byte wrong
 H8 @@ gp_host_link.v @@ host @@ resp    <= 8'hFF;             // crc_hi of no data @@ resp    <= 8'h00; @@ BLOCK_READ of length 0 answers a wrong CRC
-H9 @@ gp_host_link.v @@ host @@ resp <= 8'h3C; last_ok <= 1'b0; crc_err <= 1'b1; @@ resp <= 8'h3C; last_ok <= 1'b0; crc_err <= 1'b1; mem_re <= opcode[0]; @@ mem_re pulses after a bad BLOCK_READ header
+HA1 @@ gp_host_link.v @@ host @@ op_alt   <= rx_byte[1] | (rx_byte[0] & rx_byte[4]); @@ op_alt   <= rx_byte[1]; @@ BLOCK_READ (0x11) decoded as BLOCK_LOAD
+HA2 @@ gp_host_link.v @@ host @@ op_alt   <= rx_byte[1] | (rx_byte[0] & rx_byte[4]); @@ op_alt   <= rx_byte[1] | rx_byte[0]; @@ REG_WRITE (0x01) decoded as a read
+HA3 @@ gp_host_link.v @@ host @@ 3'd1: mem_addr[7:0]  <= rx_byte; @@ 3'd1: mem_addr[15:8] <= rx_byte; @@ address byte 1 loaded into the high half
+HA4 @@ gp_host_link.v @@ host @@ 3'd2: mem_addr[15:8] <= rx_byte; @@ 3'd2: mem_addr[7:0]  <= rx_byte; @@ address byte 2 loaded into the low half
+H9 @@ gp_host_link.v @@ host @@ resp <= 8'h3C; last_ok <= 1'b0; crc_err <= 1'b1; @@ resp <= 8'h3C; last_ok <= 1'b0; crc_err <= 1'b1; mem_re <= op_alt; @@ mem_re pulses after a bad BLOCK_READ header
 H10 @@ gp_host_link.v @@ host @@ (reg_addr >= 8'h02) && (reg_addr <= 8'h07); @@ (reg_addr >= 8'h03) && (reg_addr <= 8'h07); @@ REG_WRITE 0x02 (irq_mask) not bridged
 R7 @@ gp_host_link.v @@ host @@ wire       rx_br       = (rx_byte >= 8'h02) && (rx_byte <= 8'h07); @@ wire       rx_br       = (rx_byte >= 8'h03) && (rx_byte <= 8'h07); @@ REG_READ 0x02 (irq_mask) not bridged, answers 0
 H11 @@ gp_host_link.v @@ host @@ if ((state == ST_IDLE) && irq_att) begin @@ if (irq_att) begin @@ attention also raises HOST_IRQ during a frame
@@ -146,26 +150,26 @@ B1 @@ gp_cfg_bridge.v @@ bridge @@ nclr <= 1'b0; @@ nclr <= 1'b1; @@ no power-on
 B2 @@ gp_cfg_bridge.v @@ bridge @@ end else if (!run_ctrl[eidx]) begin @@ end else begin @@ engine config writes not gated by run_ctrl
 B3 @@ gp_cfg_bridge.v @@ bridge @@ if (is_bx && !run_ctrl[3]) begin @@ if (is_bx) begin @@ bx_block config writes not gated by run_ctrl
 B4 @@ gp_cfg_bridge.v @@ bridge @@ wire        in_win = !(|mem_addr[15:14]); @@ wire        in_win = 1'b1; @@ byte addresses above 0x3FFF alias the map
-B5 @@ gp_cfg_bridge.v @@ bridge @@ rx_pop     <= word[14:12]; @@ rx_pop     <= word[13:11]; @@ 0xE21 pop field shifted
+B5 @@ gp_cfg_bridge.v @@ bridge @@ rx_pop     <= cfg_wdata[14:12]; @@ rx_pop     <= cfg_wdata[13:11]; @@ 0xE21 pop field shifted
 B6 @@ gp_cfg_bridge.v @@ bridge @@ wire [7:0] e50_b1 = {rx_ovf[1], tx_ovf[1], rx_cnt[5:3], tx_cnt[5:3]}; @@ wire [7:0] e50_b1 = {tx_ovf[1], rx_ovf[1], rx_cnt[5:3], tx_cnt[5:3]}; @@ 0xE50 overflow flags of engine 1 swapped
 B20 @@ gp_cfg_bridge.v @@ bridge @@ rword = {run_ctrl, busy_rb, e50_b2, e50_b1, e50_b0}; @@ rword = {run_ctrl, busy_rb, e50_b2[7:1], e50_b1[7], e50_b2[0], e50_b1[6:0], e50_b0}; @@ 0xE50 TX2 count moved back across a byte boundary (bit 0 in byte 1, bits 2:1 in byte 2)
 B7 @@ gp_cfg_bridge.v @@ bridge @@ {2'b00, rx_ne, tx_full} @@ {2'b00, tx_full, rx_ne} @@ fifo_stat fields swapped
 B8 @@ gp_cfg_bridge.v @@ bridge @@ tx_empty, rx_ne}); @@ rx_ne, tx_empty}); @@ irq_att sources swapped
 B9 @@ gp_cfg_bridge.v @@ bridge @@ if (is_al) begin @@ if (1'b0) begin @@ 0x24C alias forwarded to the engine instead of run_ctrl
-BL10 @@ gp_cfg_bridge.v @@ bridge @@ wire [31:0] word   = {mem_wdata, stage}; @@ wire [31:0] word   = {mem_wdata, stage[15:0], stage[23:16]}; @@ byte lanes out of order
+BL10 @@ gp_cfg_bridge.v @@ bridge @@ 2'd1:    cfg_wdata[15:8]  <= mem_wdata; @@ 2'd1:    cfg_wdata[23:16] <= mem_wdata; @@ byte lanes out of order
 R1 @@ gp_cfg_bridge.v @@ bridge @@ wire        is_pm  = (wa[11:5] == 7'b1110000); @@ wire        is_pm  = (wa[11:4] == 8'b11100000); @@ pm_we only for 0xE00..0xE0F: output-pad words 0xE10..0xE1D never written
-R2 @@ gp_cfg_bridge.v @@ bridge @@ wire        is_pm  = (wa[11:5] == 7'b1110000); @@ wire        is_pm  = (wa[11:6] == 6'b111000); @@ pm_we also for 0xE20..0xE3F: 0xE20 bypass write also overwrites in_sel E0
+R2 @@ gp_pinmat.v @@ pinmat @@ .we(cfg_we && (cfg_addr == 32)), @@ .we(cfg_we && (cfg_addr[4:0] == 5'd0)), @@ the bypass word also written by 0xE00 (address bit 5 ignored): an in_sel E0 write overwrites it
 R5 @@ gp_cfg_bridge.v @@ bridge @@ wire        is_al  = (wa[9:0] == 10'h24C); @@ wire        is_al  = (wa[7:0] == 8'h4C); @@ run_ctrl alias also at engine offsets 0x04C, 0x14C, 0x34C (raw sram0 word 0x4C swallowed)
 R6a @@ gp_cfg_bridge.v @@ bridge @@ sr_req = sr_req | mem_wdata[3:0]; @@ sr_req = sr_req | {mem_wdata[3:1], 1'b0}; @@ REG_WRITE 0x04 cannot soft-reset E0
 B11 @@ gp_cfg_bridge.v @@ bridge @@ wire        is_bx  = (wa[11:9] == 3'b110); @@ wire        is_bx  = (wa[11:10] == 2'b11); @@ bx_block range runs on over 0xE00..0xFFF
 B12 @@ gp_cfg_bridge.v @@ bridge @@ wire        is_eng = !(&wa[11:10]); @@ wire        is_eng = !wa[11]; @@ engine range stops at 0x7FF (E2 never written)
 B13 @@ gp_cfg_bridge.v @@ bridge @@ 8'h03:   run_ctrl <= mem_wdata[3:0]; @@ 8'h03:   run_ctrl <= {mem_wdata[3], mem_wdata[1], mem_wdata[2], mem_wdata[0]}; @@ REG_WRITE 0x03 bits 1 and 2 swapped
 B14 @@ gp_cfg_bridge.v @@ bridge @@ 8'h05:   rx_pop   <= mem_wdata[2:0]; @@ 8'h05:   rx_pop   <= {1'b0, mem_wdata[1:0]}; @@ REG_WRITE 0x05 cannot pop RX2
-B15 @@ gp_cfg_bridge.v @@ bridge @@ cfg_filt_bypass <= 14'h3FFF; irq_mask <= 8'd0; @@ cfg_filt_bypass <= 14'h3FFF; irq_mask <= 8'hFF; @@ irq_mask resets to all ones
-B16 @@ gp_cfg_bridge.v @@ bridge @@ cfg_filt_bypass <= 14'h3FFF; irq_mask <= 8'd0; @@ cfg_filt_bypass <= 14'h0000; irq_mask <= 8'd0; @@ cfg_filt_bypass resets to 0 (filters on)
+B15 @@ gp_cfg_bridge.v @@ bridge @@ pipe_cfg <= 6'd0; irq_mask <= 8'd0; @@ pipe_cfg <= 6'd0; irq_mask <= 8'hFF; @@ irq_mask resets to all ones
+B16 @@ gp_cfg_bridge.v @@ bridge @@ cfg_wdata[13:0] ^ {14{cfg_addr[5]}}}; @@ cfg_wdata[13:0] ^ {14{cfg_addr[5] | cfg_clr}}}; @@ the clear sweep writes ones into the bypass word's latches (filters on after reset instead of bypassed)
 B17 @@ gp_cfg_bridge.v @@ bridge @@ |rx_cnt[2:0]}; @@ rx_cnt[0]}; @@ RX0 non-empty only for odd counts
 B18 @@ gp_cfg_bridge.v @@ bridge @@ wire        is_al  = (wa[9:0] == 10'h24C); @@ wire        is_al  = (wa[9:2] == 8'h93); @@ run_ctrl alias swallows offsets 0x24C..0x24F
-B19 @@ gp_cfg_bridge.v @@ bridge @@ 12'hE22: run_ctrl   <= word[3:0]; @@ 12'hE22: run_ctrl   <= word[4:1]; @@ 0xE22 run field shifted
+B19 @@ gp_cfg_bridge.v @@ bridge @@ 12'hE22: run_ctrl   <= cfg_wdata[3:0]; @@ 12'hE22: run_ctrl   <= cfg_wdata[4:1]; @@ 0xE22 run field shifted
 SQ1 @@ gp_cfg_bridge.v @@ bridge @@ seq[b]             <= 1'b1;          // running: take run low first @@ seq[b]             <= 1'b1; soft_rst[b] <= 1'b1; @@ restart strobe fired while run is still high at the block
 SQ2 @@ gp_cfg_bridge.v @@ bridge @@ end else if (!busy[b]) begin @@ end else begin @@ restart releases run without waiting for busy
 SQ3 @@ gp_cfg_bridge.v @@ bridge @@ parameter SR_MIN     = 4 @@ parameter SR_MIN     = 2 @@ restart minimum shortened to 2 clocks (SR_MIN = 1 is refused at elaboration)
@@ -193,7 +197,7 @@ R3 @@ gp_pinmat.v @@ pinmat @@ s1 <= 14'd0; s2 <= 14'd0; @@ s1 <= 14'h3FFF; s2 <
 R8 @@ gp_pinmat.v @@ pinmat @@ .dq({cfg_wdr[7], cfg_wdr[4:0]}) @@ .dq({1'b0, cfg_wdr[4:0]}) @@ cfg_od latch fed 0 (open drain can never be enabled)
 P11 @@ gp_pinmat.v @@ pinmat @@ .we(cfg_we && (cfg_addr == g)) @@ .we(cfg_we && (cfg_addr[3:0] == g)) @@ in_sel words also written by 0x10..0x12 (uio pads 0..2)
 P12 @@ gp_pinmat.v @@ pinmat @@ .we(cfg_we && (cfg_addr == 24 + g)) @@ .we(cfg_we && (cfg_addr == 23 + g)) @@ output-pad out_sel words one address low
-P13 @@ gp_pinmat.v @@ pinmat @@ if ((cfg_addr[4:3] == 2'b11) && (cfg_addr[2:0] == k[2:0])) begin @@ if ((cfg_addr[4:3] == 2'b11) && (cfg_addr[1:0] == k[1:0])) begin @@ uo_en decode ignores address bit 2
+P13 @@ gp_pinmat.v @@ pinmat @@ if ((cfg_addr[5:3] == 3'b011) && (cfg_addr[2:0] == k[2:0])) begin @@ if ((cfg_addr[5:3] == 3'b011) && (cfg_addr[1:0] == k[1:0])) begin @@ uo_en decode ignores address bit 2
 P14 @@ gp_pinmat.v @@ pinmat @@ filt <= 14'd0; @@ filt <= 14'h3FFF; @@ spike filter resets to 1
 P15 @@ gp_pinmat.v @@ pinmat @@ s1 <= 14'd0; s2 <= 14'd0; @@ s1 <= 14'd0; s2 <= 14'h3FFF; @@ second synchroniser stage resets to 1
 P1 @@ gp_pinmat.v @@ pinmat @@ filt <= (h1 & h0 & s2) | (filt & (h1 | h0 | s2)); @@ filt <= (h0 & s2) | (filt & (h0 | s2)); @@ 2-sample spike filter
@@ -203,9 +207,20 @@ P4 @@ gp_pinmat.v @@ pinmat @@ pin_out <= uo_en & mux_d[13:8]; @@ pin_out <= mux
 P5 @@ gp_pinmat.v @@ pinmat @@ {20'd0, eng_oe} @@ {20'hFFFFF, eng_oe} @@ oe_mode 2 with a non-engine source drives
 P6 @@ gp_pinmat.v @@ pinmat @@ bo[4 + (i % 4)]; @@ bo[i % 4]; @@ oe_mode 3 takes the wrong bo bit
 P7 @@ gp_pinmat.v @@ pinmat @@ {8'd0, bo, 1'b1, 1'b0, pi} @@ {8'd0, bo, 1'b0, 1'b1, pi} @@ input pool constants swapped
-P8 @@ gp_pinmat.v @@ pinmat @@ assign pi = (cfg_filt_bypass & s2) @@ assign pi = (cfg_filt_bypass & s1) @@ bypass skips one synchroniser stage
+P8 @@ gp_pinmat.v @@ pinmat @@ assign pi = (~filt_en & s2) @@ assign pi = (~filt_en & s1) @@ bypass skips one synchroniser stage
 P9 @@ gp_pinmat.v @@ pinmat @@ assign eng_d  = e_pout_d; @@ assign eng_d  = e_pout; @@ FAST_PAD 1 takes the registered engine pins
 P10 @@ gp_pinmat.v @@ pinmat @@ oe_mode[k * 2 +: 2] <= cfg_wdata[6:5]; @@ oe_mode[k * 2 +: 2] <= cfg_wdata[5:4]; @@ oe_mode field shifted
+AW1 @@ gp_cfg_bridge.v @@ bridge @@ 2'd1:    cfg_wdata[15:8]  <= mem_wdata; @@ 2'd1:    cfg_wdata[7:0]   <= mem_wdata; @@ lane 1 written into lane 0
+AW2 @@ gp_cfg_bridge.v @@ bridge @@ 2'd2:    cfg_wdata[23:16] <= mem_wdata; @@ 2'd2:    ; @@ lane 2 is never written
+AW3 @@ gp_cfg_bridge.v @@ bridge @@ cfg_wdata[31:24] <= mem_wdata; @@ cfg_wdata[31:24] <= cfg_wdata[31:24]; @@ the commit does not load lane 3
+AW4 @@ gp_cfg_bridge.v @@ bridge @@ if (mem_we && in_win) begin @@ if (mem_we) begin @@ lane writes outside 0x0000..0x3FFF are not ignored
+PB1 @@ gp_cfg_bridge.v @@ bridge @@ cfg_wdata[13:0] ^ {14{cfg_addr[5]}}}; @@ cfg_wdata[13:0]}; @@ the bypass word is stored without the inversion (reset value would be right, every written value inverted)
+PB2 @@ gp_cfg_bridge.v @@ bridge @@ if (is_pm || is_fb) begin @@ if (is_pm) begin @@ a write to 0xE20 gives no pin-matrix write enable
+PB3 @@ gp_pinmat.v @@ pinmat @@ .we(cfg_we && (cfg_addr == 32)), .clr(cfg_clr), @@ .we(cfg_we && (cfg_addr == 32)), .clr(1'b0), @@ the bypass word is not cleared by the sweep (unknown until written)
+PB4 @@ gp_pinmat.v @@ pinmat @@ assign pi = (~filt_en & s2) | (filt_en & filt); @@ assign pi = (filt_en & s2) | (~filt_en & filt); @@ the stored bypass word is read with the wrong polarity
+PB5 @@ gp_pinmat.v @@ pinmat @@ .d(14'd0), .dq(cfg_wdr[13:0]), .q(filt_en)); @@ .d(14'd0), .dq({cfg_wdr[13:1], 1'b1}), .q(filt_en)); @@ bit 0 of the bypass word is stuck at filter on
+PB6 @@ gp_pinmat.v @@ pinmat @@ if ((cfg_addr[5:3] == 3'b010) && (cfg_addr[2:0] == k[2:0])) begin @@ if ((cfg_addr[4:3] == 2'b10) && (cfg_addr[2:0] == k[2:0])) begin @@ oe_mode decode ignores address bit 5: a write to 0x30..0x37 changes the output enables
+PB7 @@ gp_pinmat.v @@ pinmat @@ if ((cfg_addr[5:3] == 3'b011) && (cfg_addr[2:0] == k[2:0])) begin @@ if ((cfg_addr[4:3] == 2'b11) && (cfg_addr[2:0] == k[2:0])) begin @@ uo_en decode ignores address bit 5: a write to 0x38..0x3D changes the output enables
 FM1 @@ gp_pinmat.v @@ formal @@ uio_out <= ~od & mux_d[7:0]; @@ uio_out <= mux_d[7:0]; @@ (proof) open drain drives 1
 FM2 @@ gp_pinmat.v @@ formal @@ filt <= (h1 & h0 & s2) | (filt & (h1 | h0 | s2)); @@ filt <= (h0 & s2) | (filt & (h0 | s2)); @@ (proof) 2-sample spike filter
 FM3 @@ gp_pinmat.v @@ formal @@ .dq({cfg_wdr[7], cfg_wdr[4:0]}) @@ .dq({1'b0, cfg_wdr[4:0]}) @@ (proof + covers) cfg_od latch fed 0: the proof passes vacuously, the open-drain covers must fail
@@ -223,7 +238,7 @@ AB9 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                           
 AB11 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_IDLE; pin_irq <= 1'b1;        // abandon: no answer, no IRQ, no write from this byte @@ abandoned frame raises the completion IRQ
 AB12 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_IDLE; reg_we <= (reg_addr == 8'h04) && (byte_cnt == 3'd3); // abandon: no answer, no IRQ, no write from this byte @@ the cancelled check byte still writes the register
 AB13 @@ gp_host_link.v @@ abandon @@ state <= ST_IDLE;                                 // abandon: no answer, no IRQ, no write from this byte @@ state <= ST_IDLE; div_reg <= 8'd7;      // abandon: no answer, no IRQ, no write from this byte @@ abandon corrupts the divider
-RM1 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !((state == ST_HDR || state == ST_CRC) && opcode == 8'h11)) begin @@ no abandon of a BLOCK_READ request (header / header CRC)
+RM1 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !((state == ST_HDR || state == ST_CRC) && op_alt)) begin @@ no abandon of a BLOCK_READ request (header / header CRC)
 RM2 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && !(state == ST_DAT && len_left > 16'd16)) begin @@ no abandon while more than 16 payload bytes are left
 RM3 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && (div_reg < 8'd16)) begin @@ no abandon at dividers >= 16
 RM4 @@ gp_host_link.v @@ abandon @@ if (receiving && frm_s) begin @@ if (receiving && frm_s && frm_d) begin @@ abandon needs FRM_N high for 2 clocks

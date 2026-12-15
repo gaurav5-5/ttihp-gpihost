@@ -27,7 +27,6 @@ module tb_host_readback;
     wire [3:0]  blk_we, run_ctrl, soft_rst;
     wire [2:0]  fifo_flush, rx_pop, tx_push, tx_full, tx_empty, rx_ovf, tx_ovf, eng_fifo_ready;
     wire [5:0]  pipe_cfg;
-    wire [13:0] cfg_filt_bypass;
     wire [95:0] rx_head, eng_tx_word;
     wire [8:0]  tx_cnt, rx_cnt;
 
@@ -43,7 +42,7 @@ module tb_host_readback;
         .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .blk_we(blk_we), .pm_we(pm_we), .cfg_clr(cfg_clr),
         .e0_wdr(), .e1_wdr(), .e2_wdr(), .bx_wdr(), .pm_wdr(),
         .run_ctrl(run_ctrl), .soft_rst(soft_rst), .fifo_flush(fifo_flush), .rx_pop(rx_pop), .tx_push(tx_push),
-        .pipe_cfg(pipe_cfg), .cfg_filt_bypass(cfg_filt_bypass),
+        .pipe_cfg(pipe_cfg),
         .rx_head(rx_head), .tx_cnt(tx_cnt), .rx_cnt(rx_cnt), .tx_full(tx_full), .tx_empty(tx_empty),
         .rx_ovf(rx_ovf), .tx_ovf(tx_ovf), .busy(busy), .pi(pi), .bx_bo(bx_bo),
         .e_lfsr(e_lfsr), .e_flag0(e_flag0), .e_fail(e_fail), .e_rxsr(e_rxsr)

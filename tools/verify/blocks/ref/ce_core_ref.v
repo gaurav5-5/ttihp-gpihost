@@ -1000,16 +1000,16 @@ module ce_core_ref #(
             assign lwid_eff = 6'd16;
         end
     endgenerate
-    wire [31:0] lreg;       // bits 31:16 are not read: the status port shows the low 16 bits
+    wire [15:0] lreg;
     wire        lf_valid;   // valid_flag of the cell, not needed
     lfsr_unit u_lfsr (
         .clk(clk), .rst_n(rst_n),
-        .cfg_width(lwid_eff), .cfg_poly({16'd0, c_poly}), .cfg_init({16'd0, c_init}),
-        .cfg_xorout({16'd0, c_res}), .cfg_msb_first(c_lmsb),
+        .cfg_width(lwid_eff), .cfg_poly(c_poly), .cfg_init(c_init),
+        .cfg_xorout(c_res), .cfg_msb_first(c_lmsb),
         .load_init(act_clr || act_seed), .data_bit_in(bit_x), .bit_en(rx_shift),
         .residue_eq(residue_eq), .\reg (lreg), .valid_flag(lf_valid)
     );
-    assign lfsr_val = lreg[15:0];
+    assign lfsr_val = lreg;
 
     generate
         if (A4 != 0 && A5 == 0) begin : g_dbg

@@ -39,6 +39,10 @@
 //   register still for 8 clocks after a commit that writes a slot word (the write request reads cfg_addr and cfg_wdata until
 //   the macro port grants it).
 // Run input (so that the current-word scan restarts at slot 0):
+//   c_scan_tgt, o_scan_row  the scan of the 16 row targets reads one row per job: o_scan_row is the row, c_scan_tgt its target
+//           field, answered by the row-target selector of ce_core. The core uses that selector for its own row hits only while
+//           c_run = 1 and answers the scan only while c_run = 0, so the scan must run while the engine is held: the host waits
+//           for busy = 0 before it sets run (rule (2) above); a bridge restart sequence keeps run low until busy = 0.
 //   c_run   the engine's run bit, as ce_core gets it. The core goes to slot 0 when it is stopped (c_run falls),
 //           without a row hit or a default transition, so this module would keep the old slot's word in cur_q. Now the
 //           clock in which c_run falls restarts the scan exactly as a slot write does: cur_q is read again from the core's
@@ -62,7 +66,8 @@ module ce_slotsram #(
     input  wire         c_etrans,
     input  wire [3:0]   c_ridx,
     input  wire [5:0]   c_slot,
-    input  wire [95:0]  c_rtgt,
+    input  wire [5:0]   c_scan_tgt,   // target field of the row o_scan_row, answered by the core's row-target selector
+    output wire [3:0]   o_scan_row,   // the row whose target the scan reads now (the core answers only while c_run = 0)
     output wire [37:0]  c_word,
     // host configuration port, same address map as ce_slotmem and the core
     input  wire         cfg_we,
@@ -322,6 +327,7 @@ module ce_slotsram #(
 
     // ---------------------------------------------------------------- job sequencer
     wire [3:0] spr = sp[3:0] - 4'd1;     // row of the scan pointer (sp = 1 .. 16)
+    assign o_scan_row = spr;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -391,7 +397,7 @@ module ce_slotsram #(
                                 end else begin
                                     jt <= J_ROW;
                                     jr <= spr;
-                                    jn <= c_rtgt[spr*6 +: 6];
+                                    jn <= c_scan_tgt;
                                 end
                             end
                         end

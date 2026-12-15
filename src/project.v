@@ -40,7 +40,6 @@ module tt_um_gaurav5_5_gpihost #(
     wire [19:0] pm_wdr;
     wire [2:0]  fifo_flush, rx_pop, tx_push;
     wire [5:0]  pipe_cfg;
-    wire [13:0] cfg_filt_bypass;
 
     wire [95:0] rx_head, eng_tx_word, eng_rx_word;
     wire [8:0]  tx_cnt, rx_cnt;
@@ -74,7 +73,7 @@ module tt_um_gaurav5_5_gpihost #(
         .e0_wdr(e0_wdr), .e1_wdr(e1_wdr), .e2_wdr(e2_wdr), .bx_wdr(bx_wdr), .pm_wdr(pm_wdr),
         .run_ctrl(run_ctrl_unused), .blk_run(blk_run), .soft_rst(soft_rst),
         .fifo_flush(fifo_flush), .rx_pop(rx_pop), .tx_push(tx_push),
-        .pipe_cfg(pipe_cfg), .cfg_filt_bypass(cfg_filt_bypass),
+        .pipe_cfg(pipe_cfg),
         .rx_head(rx_head), .tx_cnt(tx_cnt), .rx_cnt(rx_cnt),
         .tx_full(tx_full), .tx_empty(tx_empty), .rx_ovf(rx_ovf), .tx_ovf(tx_ovf),
         .busy({2'b00, sram_busy}),
@@ -88,8 +87,7 @@ module tt_um_gaurav5_5_gpihost #(
         .clk(clk), .rst_n(rst_n),
         .uio_in(uio_in), .pin_in(ui_in[5:0]),
         .uio_out(uio_out), .uio_oe(uio_oe), .pin_out(uo_out[5:0]),
-        .cfg_filt_bypass(cfg_filt_bypass),
-        .cfg_we(pm_we), .cfg_addr(cfg_addr[4:0]), .cfg_wdata(cfg_wdata),
+        .cfg_we(pm_we), .cfg_addr(cfg_addr[5:0]), .cfg_wdata(cfg_wdata),
         .cfg_wdr(pm_wdr), .cfg_clr((LCLR != 0) ? pm_clr : 1'b0),
         .e_pout_d(e_pout_d), .e_poe_d(e_poe_d),
         .e_pout(e_pout), .e_poe(e_poe),
@@ -137,7 +135,8 @@ module tt_um_gaurav5_5_gpihost #(
             wire [37:0] sword;
             wire        rhit, etrans, tlu, t_vld, dbg_unused;
             wire [3:0]  ridx;
-            wire [95:0] rtgt;
+            wire [3:0]  scan_row;
+            wire [5:0]  scan_tgt;
             wire [5:0]  slot_nxt_unused;
             wire [7:0]  tlu_addr;
             wire [31:0] t_word;
@@ -148,7 +147,7 @@ module tt_um_gaurav5_5_gpihost #(
                 .LF16(0), .LC(1), .LCLR(LCLR), .A6(1), .WEXT(1), .FLOP_MV(FLOP_MV)
             ) u_core (
                 .clk(clk), .rst_n(rst_n),
-                .c_run_in(blk_run[ge]), .soft_rst(soft_rst[ge]), .wdr_in(wdr_bus),
+                .c_run_in(blk_run[ge]), .soft_rst(soft_rst[ge]), .wdr_in(wdr_bus), .clr_in(pm_clr),
                 .s(e_s[4*ge +: 4]),
                 .pout(e_pout[4*ge +: 4]), .poe(e_poe[4*ge +: 4]),
                 .pout_d(e_pout_d[4*ge +: 4]), .poe_d(e_poe_d[4*ge +: 4]),
@@ -159,13 +158,13 @@ module tt_um_gaurav5_5_gpihost #(
                 .tx_pull(e_tx_pull[ge]), .rx_push(e_rx_push[ge]), .rx_word(eng_rx_word[32*ge +: 32]),
                 .flag0(e_flag0[ge]), .lfsr_val(e_lfsr[16*ge +: 16]),
                 .dbg_match2(dbg_unused), .o_fail(e_fail[ge]), .o_match2(e_match2[ge]),
-                .o_rhit(rhit), .o_etrans(etrans), .o_ridx(ridx), .o_rtgt(rtgt), .o_slot_nxt(slot_nxt_unused),
+                .o_rhit(rhit), .o_etrans(etrans), .o_ridx(ridx), .i_scan_row(scan_row), .o_scan_tgt(scan_tgt), .o_slot_nxt(slot_nxt_unused),
                 .o_tlu(tlu), .o_tlu_addr(tlu_addr), .tlu_vld(t_vld), .tlu_word(t_word)
             );
 
             ce_slotsram #(.EN(ge), .LK(1), .AW(8), .SL(64), .A6(1)) u_mem (
                 .clk(clk), .rst_n(rst_n), .c_run(blk_run[ge]),
-                .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot), .c_rtgt(rtgt), .c_word(sword),
+                .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot), .c_scan_tgt(scan_tgt), .o_scan_row(scan_row), .c_word(sword),
                 .cfg_we(blk_we[ge]), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
                 .rq_hi(rq_hi[ge]), .rq_lo(rq_lo[ge]), .rq_we(rq_we[ge]),
                 .rq_addr(rq_addr[8*ge +: 8]), .rq_din(rq_din[32*ge +: 32]), .rq_bm(rq_bm[32*ge +: 32]),
@@ -225,7 +224,7 @@ module tt_um_gaurav5_5_gpihost #(
         .s(e_s[11:8]),
         .pout(e_pout[11:8]), .poe(e_poe[11:8]),
         .pout_d(e_pout_d[11:8]), .poe_d(e_poe_d[11:8]),
-        .cfg_we(blk_we[2]), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .wdr_in(e2_wdr),
+        .cfg_we(blk_we[2]), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .wdr_in(e2_wdr), .clr_in(pm_clr),
         .fifo_ready(eng_fifo_ready[2]), .tx_word(eng_tx_word[95:64]),
         .peer_in(peer_in[2]),
         .tx_pull(e_tx_pull[2]), .rx_push(e_rx_push[2]), .rx_word(eng_rx_word[95:64]),
@@ -271,7 +270,7 @@ module tt_um_gaurav5_5_gpihost #(
         .clk(clk), .rst_n(rst_n),
         .bx_run(blk_run[3]), .soft_rst(soft_rst[3]),
         .cfg_we(blk_we[3]), .cfg_addr(cfg_addr),
-        .cfg_wdata(cfg_wdata), .wdr_in(bx_wdr),
+        .cfg_wdata(cfg_wdata), .wdr_in(bx_wdr), .clr_in(pm_clr),
         .pi(pi), .eng(bx_eng), .bo(bx_bo), .peer_sel(peer_sel)
     );
 

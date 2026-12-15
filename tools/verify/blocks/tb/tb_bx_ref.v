@@ -23,9 +23,19 @@ module tb_bx_ref;
     gp_wdr_stage #(.W(32), .WDR_MODE(1)) u_wdr (.clk(clk), .rst_n(rst_n), .d(wdata), .q(wdr_neg));
     wire [7:0] bo;
     wire [5:0] peer_sel;
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
     bx_block #(.STORE(`BX_STORE)) u_dut (
         .clk(clk), .rst_n(rst_n), .bx_run(run), .soft_rst(srst), .cfg_we(we && !run), .cfg_addr(addr),
-        .cfg_wdata(wdata), .wdr_in(wdr_neg), .pi(pi), .eng(eng), .bo(bo), .peer_sel(peer_sel));
+        .cfg_wdata(wdata), .wdr_in(wdr_neg), .clr_in(clr_tb), .pi(pi), .eng(eng), .bo(bo), .peer_sel(peer_sel));
     integer t, errors = 0, nbo1 = 0;
     reg [127:0] w;
     initial begin

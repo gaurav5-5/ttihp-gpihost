@@ -1,6 +1,8 @@
 // tb_shell_pm.v - gp_cfg_bridge with the real gp_pinmat behind it, wired as the chip top wires them:
-//   pinmat.cfg_we = pm_we, .cfg_addr = cfg_addr[4:0], .cfg_wdata = cfg_wdata, .cfg_wdr = pm_wdr, .cfg_clr = cfg_clr,
-//   .cfg_filt_bypass = cfg_filt_bypass; bridge.pi = pinmat.pi; bo drives pinmat.bo and bridge.bx_bo.
+//   pinmat.cfg_we = pm_we, .cfg_addr = cfg_addr[5:0], .cfg_wdata = cfg_wdata, .cfg_wdr = pm_wdr, .cfg_clr = cfg_clr,
+//   bridge.pi = pinmat.pi; bo drives pinmat.bo and bridge.bx_bo. The glitch-filter bypass word 0xE20 is a latch word of the pin
+//   matrix (cfg_addr 0x20, stored inverted): its reset value and every bit of a written word are checked through the spike
+//   filter at the pads (SP1b, SP5, SP6).
 // The host side is driven at the bridge's host-link ports (byte writes as gp_host_link makes them). Every pin-matrix word
 // 0xE00..0xE1F is written and its effect read back at the pin matrix ports (e_s, uio_out, uio_oe, uo_out) and through
 // the bridge (0xE51 pi). Writes to neighbouring control words (0xE20 bypass, 0xE30..0xE32 TX push, 0xE40.., 0xDFF) must
@@ -39,7 +41,6 @@ module tb_shell_pm;
     wire [9:0]  cfg_addr;
     wire [31:0] cfg_wdata;
     wire [19:0] pm_wdr;
-    wire [13:0] cfg_filt_bypass;
     wire [3:0]  blk_we, run_ctrl, blk_run, soft_rst;
     wire [2:0]  fifo_flush, rx_pop, tx_push;
     wire [5:0]  pipe_cfg;
@@ -51,14 +52,14 @@ module tb_shell_pm;
         .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .blk_we(blk_we), .pm_we(pm_we), .cfg_clr(cfg_clr),
         .e0_wdr(), .e1_wdr(), .e2_wdr(), .bx_wdr(), .pm_wdr(pm_wdr),
         .run_ctrl(run_ctrl), .blk_run(blk_run), .soft_rst(soft_rst), .fifo_flush(fifo_flush), .rx_pop(rx_pop),
-        .tx_push(tx_push), .pipe_cfg(pipe_cfg), .cfg_filt_bypass(cfg_filt_bypass),
+        .tx_push(tx_push), .pipe_cfg(pipe_cfg),
         .rx_head(96'd0), .tx_cnt(9'd0), .rx_cnt(9'd0), .tx_full(3'd0), .tx_empty(3'b111), .rx_ovf(3'd0), .tx_ovf(3'd0),
         .busy(4'd0), .pi(pi), .bx_bo(bo), .e_lfsr(48'd0), .e_flag0(3'd0), .e_fail(3'd0), .e_rxsr(96'd0)
     );
     gp_pinmat #(.FAST_PAD(FAST)) pm (
         .clk(clk), .rst_n(rst_n),
         .uio_in(uio_in), .pin_in(pin_in), .uio_out(uio_out), .uio_oe(uio_oe), .pin_out(pin_out),
-        .cfg_filt_bypass(cfg_filt_bypass), .cfg_we(pm_we), .cfg_addr(cfg_addr[4:0]), .cfg_wdata(cfg_wdata),
+        .cfg_we(pm_we), .cfg_addr(cfg_addr[5:0]), .cfg_wdata(cfg_wdata),
         .cfg_wdr(pm_wdr), .cfg_clr(cfg_clr),
         .e_pout_d(eng_d), .e_poe_d(eng_oe), .e_pout(eng_d), .e_poe(eng_oe), .bo(bo),
         .pi(pi), .e_s(e_s)
@@ -175,6 +176,30 @@ module tb_shell_pm;
         end
     endtask
 
+    // spike on every pad at once: a 2-clock pulse after 8 low clocks; sc[p] = clocks in which pi[p] was high (2 when the pad
+    // bypasses the filter, 0 when the filter is on)
+    integer sc [0:13];
+    task spike; integer t, q;
+        begin
+            uio_in = 8'h00; pin_in = 6'h00; repeat (8) tick;
+            for (q = 0; q < 14; q = q + 1) sc[q] = 0;
+            for (t = 0; t < 10; t = t + 1) begin
+                if (t < 2) begin uio_in = 8'hFF; pin_in = 6'h3F; end else begin uio_in = 8'h00; pin_in = 6'h00; end
+                tick;
+                for (q = 0; q < 14; q = q + 1) if (pi[q]) sc[q] = sc[q] + 1;
+            end
+        end
+    endtask
+    task expect_spike; input [8*60-1:0] id; input [13:0] byp; integer q;
+        begin
+            spike;
+            for (q = 0; q < 14; q = q + 1) begin
+                if (byp[q]) expect({id, ": bypassed pad passes a 2-clock spike"}, {q[7:0], sc[q][7:0]}, {q[7:0], 8'd2});
+                else        expect({id, ": filtered pad blocks a 2-clock spike"}, {q[7:0], sc[q][7:0]}, {q[7:0], 8'd0});
+            end
+        end
+    endtask
+
     integer k, n_pmw;
     reg [11:0] wa;
     reg [31:0] w, r;
@@ -187,6 +212,7 @@ module tb_shell_pm;
         m_reset;
         tick; tick;
         chk_all("SP1 after the sweep");
+        expect_spike("SP1b reset value: every input bypasses the filter", 14'h3FFF);
 
         // ---- SP2 every pin-matrix word, in address order, each with all of its fields non-zero ----
         for (k = 12'hE00; k <= 12'hE1F; k = k + 1) begin
@@ -209,7 +235,7 @@ module tb_shell_pm;
         wwr(12'hDFF, 32'h0000001F); wwr(12'hE20, 32'h00003FFF); wwr(12'hE30, 32'h00000010);
         wwr(12'hE31, 32'h00000011); wwr(12'hE32, 32'h00000012); wwr(12'hE3F, 32'h0000001F);
         wwr(12'hE40, 32'h00000000); wwr(12'hE50, 32'h00000018); wwr(12'hF00, 32'h00000000); wwr(12'hFE0, 32'h00000000);
-        expect("SP3 no pm_we outside 0xE00..0xE1F", n_pmw, 0);
+        expect("SP3 outside 0xE00..0xE1F only 0xE20 (the bypass word) has a pm_we", n_pmw, 1);
         chk_all("SP3 neighbours written");
 
         // ---- SP4 random words to the pin-matrix range and its neighbours ----
@@ -242,6 +268,24 @@ module tb_shell_pm;
         end
         expect("SP5 2-clock spike on a filtered pad never reaches the engine", k, 0);
         expect("SP5 2-clock spike on a bypassed pad reaches the engine for 2 clocks", j, 2);
+
+        // ---- SP6 every bit of the bypass word through 0xE20, set and cleared, the 18 upper bits of the word random ----
+        wwr(12'hE20, 32'h00003FFF); expect_spike("SP6 0x3FFF", 14'h3FFF);
+        wwr(12'hE20, 32'hFFFC0000); expect_spike("SP6 0x0000", 14'h0000);
+        for (k = 0; k < 14; k = k + 1) begin
+            w = $random; w[13:0] = 14'd1 << k;
+            wwr(12'hE20, w); expect_spike("SP6 walking 1", 14'd1 << k);
+            w = $random; w[13:0] = ~(14'd1 << k);
+            wwr(12'hE20, w); expect_spike("SP6 walking 0", ~(14'd1 << k));
+        end
+        for (k = 0; k < 10; k = k + 1) begin
+            w = $random;
+            wwr(12'hE20, w); expect_spike("SP6 random", w[13:0]);
+        end
+        // a write to another pin-matrix word leaves the bypass word alone
+        wwr(12'hE20, 32'h00001234);
+        wwr(12'hE00, 32'hFFFFFFFF); wwr(12'hE11, 32'hFFFFFFFF); wwr(12'hE1D, 32'hFFFFFFFF);
+        expect_spike("SP6 after writes to other pin-matrix words", 14'h1234);
 
         if (errors == 0) $display("RESULT: PASS (0 errors, %0d checks)", nchk);
         else             $display("RESULT: FAIL (%0d errors)", errors);

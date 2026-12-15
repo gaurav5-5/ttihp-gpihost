@@ -1,17 +1,17 @@
 `default_nettype none
 // gp_cfg_bridge.v - the host link's memory and register port to the chip.
 //   Writes:  byte writes (mem_we, mem_addr, mem_wdata from gp_host_link) to the word address waddr = mem_addr[13:2];
-//            lanes 0..2 are staged, lane 3 commits the 32-bit little-endian word in one register stage: cfg_wdata and
-//            cfg_addr (= waddr[9:0]) are loaded and ONE of these pulses for one clock (cycle 0 of the write):
+//            lanes 0..2 are written into cfg_wdata[23:0] at once (no strobe), lane 3 commits the 32-bit little-endian word:
+//            cfg_wdata[31:24] and cfg_addr (= waddr[9:0]) are loaded and ONE of these pulses for one clock (cycle 0 of the write):
 //              waddr 0x000..0xBFF  blk_we[e] for engine e = waddr[11:10], only while !run_ctrl[e]; offset 0x24C is not
 //                                  forwarded: it writes run_ctrl[e] from word bit 0 (the legacy alias of the same flop)
 //              waddr 0xC00..0xDFF  blk_we[3] (bx_block), only while !run_ctrl[3]
 //              waddr 0xE00..0xE1F  pm_we (gp_pinmat; never gated: pin routing is not part of a block's run state)
-//              waddr 0xE20         cfg_filt_bypass <= word[13:0]
-//              waddr 0xE21         soft-reset request word[3:0] (see below), fifo_flush <= word[10:8], rx_pop <=
-//                                  word[14:12] (strobes), pipe_cfg <= word[21:16] (kept)
-//              waddr 0xE22         run_ctrl <= word[3:0]
-//              waddr 0xE30..0xE32  tx_push[waddr - 0xE30] (the word is cfg_wdata, held until the next commit)
+//              waddr 0xE20         pm_we too: the glitch-filter bypass word (14 bits, cfg_wdata[13:0]) is a latch word of gp_pinmat
+//              waddr 0xE21         soft-reset request cfg_wdata[3:0] (see below), fifo_flush <= cfg_wdata[10:8], rx_pop <=
+//                                  cfg_wdata[14:12] (strobes), pipe_cfg <= cfg_wdata[21:16] (kept)
+//              waddr 0xE22         run_ctrl <= cfg_wdata[3:0]
+//              waddr 0xE30..0xE32  tx_push[waddr - 0xE30] (the word is cfg_wdata, held until the next byte write, >= 8 clocks)
 //            Byte addresses with mem_addr[15:14] != 0 are ignored (no alias of 0x0000..0x3FFF).
 //   Registers (REG_WRITE / REG_READ 0x02..0x07 through reg_we, reg_addr, mem_wdata / reg_rdata):
 //              0x02 irq_mask (R/W)   0x03 run_ctrl[3:0] (R/W)   0x04 W: soft-reset request[3:0], R: busy[3:0] | seq
@@ -73,7 +73,6 @@ module gp_cfg_bridge #(
     output reg  [2:0]  rx_pop,
     output reg  [2:0]  tx_push,
     output reg  [5:0]  pipe_cfg,
-    output reg  [13:0] cfg_filt_bypass,
     // status
     input  wire [95:0] rx_head,
     input  wire [8:0]  tx_cnt,
@@ -104,39 +103,39 @@ module gp_cfg_bridge #(
     // ---- write path ----
     wire        in_win = !(|mem_addr[15:14]);          // 0x0000..0x3FFF
     wire [11:0] wa     = mem_addr[13:2];
-    reg  [23:0] stage;                                  // lanes 0..2 of the word being written
-    wire [31:0] word   = {mem_wdata, stage};
+    // the fields a commit decodes (bits 21:0 of the word) are in lanes 0..2, which are already in cfg_wdata when lane 3 arrives
     wire        commit = mem_we && in_win && (mem_addr[1:0] == 2'd3) && nclr;
     wire [1:0]  eidx   = wa[11:10];                     // engine index for waddr 0x000..0xBFF
     wire        is_eng = !(&wa[11:10]);
     wire        is_bx  = (wa[11:9] == 3'b110);
     wire        is_pm  = (wa[11:5] == 7'b1110000);
+    wire        is_fb  = (wa == 12'hE20);               // glitch-filter bypass word (a latch word of gp_pinmat)
     wire        is_al  = (wa[9:0] == 10'h24C);          // engine offset 0x24C: run_ctrl alias
 
     reg [7:0] irq_mask;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            stage <= 24'd0; cfg_wdata <= 32'd0; cfg_addr <= 10'd0;
+            cfg_wdata <= 32'd0; cfg_addr <= 10'd0;
             blk_we <= 4'd0; pm_we <= 1'b0;
             run_ctrl <= 4'd0; fifo_flush <= 3'd0; rx_pop <= 3'd0; tx_push <= 3'd0;
-            pipe_cfg <= 6'd0; cfg_filt_bypass <= 14'h3FFF; irq_mask <= 8'd0;
+            pipe_cfg <= 6'd0; irq_mask <= 8'd0;
         end else begin
             blk_we <= 4'd0; pm_we <= 1'b0;
             fifo_flush <= 3'd0; rx_pop <= 3'd0; tx_push <= 3'd0;
             if (mem_we && in_win) begin
                 case (mem_addr[1:0])
-                    2'd0:    stage[7:0]   <= mem_wdata;
-                    2'd1:    stage[15:8]  <= mem_wdata;
-                    2'd2:    stage[23:16] <= mem_wdata;
+                    2'd0:    cfg_wdata[7:0]   <= mem_wdata;
+                    2'd1:    cfg_wdata[15:8]  <= mem_wdata;
+                    2'd2:    cfg_wdata[23:16] <= mem_wdata;
                     default: ;
                 endcase
             end
             if (commit) begin
-                cfg_wdata <= word;
+                cfg_wdata[31:24] <= mem_wdata;
                 cfg_addr  <= wa[9:0];
                 if (is_eng) begin
                     if (is_al) begin
-                        run_ctrl[eidx] <= word[0];
+                        run_ctrl[eidx] <= cfg_wdata[0];
                     end else if (!run_ctrl[eidx]) begin
                         blk_we[eidx] <= 1'b1;
                     end
@@ -144,17 +143,16 @@ module gp_cfg_bridge #(
                 if (is_bx && !run_ctrl[3]) begin
                     blk_we[3] <= 1'b1;
                 end
-                if (is_pm) begin
+                if (is_pm || is_fb) begin
                     pm_we <= 1'b1;
                 end
                 case (wa)
-                    12'hE20: cfg_filt_bypass <= word[13:0];
                     12'hE21: begin
-                        fifo_flush <= word[10:8];
-                        rx_pop     <= word[14:12];
-                        pipe_cfg   <= word[21:16];
+                        fifo_flush <= cfg_wdata[10:8];
+                        rx_pop     <= cfg_wdata[14:12];
+                        pipe_cfg   <= cfg_wdata[21:16];
                     end
-                    12'hE22: run_ctrl   <= word[3:0];
+                    12'hE22: run_ctrl   <= cfg_wdata[3:0];
                     12'hE30: tx_push[0] <= 1'b1;
                     12'hE31: tx_push[1] <= 1'b1;
                     12'hE32: tx_push[2] <= 1'b1;
@@ -182,7 +180,7 @@ module gp_cfg_bridge #(
     always @* begin
         sr_req = 4'd0;
         if (commit && (wa == 12'hE21)) begin
-            sr_req = word[3:0];
+            sr_req = cfg_wdata[3:0];
         end
         if (reg_we && (reg_addr == 8'h04)) begin
             sr_req = sr_req | mem_wdata[3:0];
@@ -280,6 +278,10 @@ module gp_cfg_bridge #(
     end
     assign irq_att = |(irq_mask & {|e_flag0, |{tx_ovf, rx_ovf}, tx_empty, rx_ne});
     // ---- latch write-data stages, one per block ----
+    // Pin-matrix data: bits 13:0 are inverted for a write to 0xE20 (cfg_addr[5] is set only there among the pin-matrix words
+    // 0xE00..0xE20): gp_pinmat stores the bypass word inverted, as a filter-enable word, so that its power-on clear (0) is
+    // the reset value "every input bypasses the filter".
+    wire [19:0] pm_d = {cfg_wdata[19:14], cfg_wdata[13:0] ^ {14{cfg_addr[5]}}};
     generate
         if (WDR_STAGES[0]) begin : g_e0
             gp_wdr_stage #(.W(32), .WDR_MODE(WDR_MODE)) u_wdr_e0 (.clk(clk), .rst_n(rst_n), .d(cfg_wdata), .q(e0_wdr));
@@ -302,10 +304,9 @@ module gp_cfg_bridge #(
             assign bx_wdr = cfg_wdata;
         end
         if (WDR_STAGES[4]) begin : g_pm
-            gp_wdr_stage #(.W(20), .WDR_MODE(WDR_MODE)) u_wdr_pm (.clk(clk), .rst_n(rst_n), .d(cfg_wdata[19:0]),
-                                                                 .q(pm_wdr));
+            gp_wdr_stage #(.W(20), .WDR_MODE(WDR_MODE)) u_wdr_pm (.clk(clk), .rst_n(rst_n), .d(pm_d), .q(pm_wdr));
         end else begin : g_pm_none
-            assign pm_wdr = cfg_wdata[19:0];
+            assign pm_wdr = pm_d;
         end
     endgenerate
 endmodule

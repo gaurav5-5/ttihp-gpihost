@@ -10,7 +10,7 @@
 //   Engine side: eng_rx_push[e] with eng_rx_word[e] in the same cycle (ce_core rx_push / rx_word); eng_tx_pull[d] consumes
 //   eng_tx_word[d] of the same cycle; eng_fifo_ready[d] = TX FIFO d not empty.
 //   Host side: tx_push / rx_pop / fifo_flush are one-clock strobes from gp_cfg_bridge; host_wdata (cfg_wdata) must be held
-//   in the cycle of tx_push and the next one (the bridge holds it until the next word commit, >= 32 clocks).
+//   in the cycle of tx_push and the next one (the bridge holds it until the next byte write of the host, >= 8 clocks later).
 //   Latch data timing (gp_fifo): the engine words are captured in rxd_q at every edge (so at the edge that ends a push
 //   cycle), and the source select of each TX FIFO in sel_q, so the entry written in the next cycle gets the
 //   word that was pushed even if the engine's rx_word or pipe_cfg changes at that edge.

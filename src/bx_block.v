@@ -7,8 +7,8 @@
 //   STORE = 1: every word is a latch word (ce_wcfg LAT = 1) with data wdr_in (the shell's staged write data, stable over the
 //              high phase of the cycle after the write cycle and at its falling edge). cfg_wdata is not read.
 //   STORE = 0: every word is a flip-flop word with data cfg_wdata, taken at the edge that ends the write cycle. wdr_in is not read.
-//   LCLR = 1 (STORE = 1 only): flip-flop nclr (reset 0, set at the first clock edge); clr = !nclr opens every word's gate in
-//              the first clock after rst_n, while the shell holds wdr_in at 0, so every word reads 0 after reset.
+//   LCLR = 1 (STORE = 1 only): clr = clr_in (the shell's power-on clear: high from reset until the first clock edge) opens every
+//              word's gate in the first clock after rst_n, while the shell holds wdr_in at 0, so every word reads 0 after reset.
 //   cell i      addr 0x000 + i   32 bits: [15:0] truth table, [31:16] 4 x 4-bit entry selects
 //   lane k      addr 0x100 + k   6 bits: source select: 0..59 external net, 60..63 q of the cells lane_src[k] (arch.json)
 //   output o    addr 0x120 + o   1 bits: which q of out_src[o] (the cells of class o: (col * D + lvl) mod 8 = o)
@@ -29,6 +29,7 @@ module bx_block #(
     input  wire [9:0]   cfg_addr,
     input  wire [31:0]  cfg_wdata,
     input  wire [31:0]  wdr_in,
+    input  wire         clr_in,
     input  wire [13:0]  pi,
     input  wire [29:0]  eng,
     output wire [7:0]   bo,
@@ -39,15 +40,7 @@ module bx_block #(
     wire clr;
     generate
         if ((STORE != 0) && (LCLR != 0)) begin : g_clr
-            reg nclr;
-            always @(posedge clk or negedge rst_n) begin
-                if (!rst_n) begin
-                    nclr <= 1'b0;
-                end else begin
-                    nclr <= 1'b1;
-                end
-            end
-            assign clr = !nclr;
+            assign clr = clr_in;
         end else begin : g_noclr
             assign clr = 1'b0;
         end

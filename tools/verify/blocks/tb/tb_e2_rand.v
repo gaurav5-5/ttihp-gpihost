@@ -84,10 +84,20 @@ module tb_e2_rand;
     wire        d_pull, d_push, d_flag, d_fail, d_m2;
     wire [31:0] d_rx;
     wire [15:0] d_lf;
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
     ce_eng_lat #(.SA(5), .LCLR(1), .FLOP_MV(`TB_FLOP_MV)) u_dut (
         .clk(clk), .rst_n(rst_n), .c_run_in(blk_run), .soft_rst(srst_pulse), .s(s_in),
         .pout(d_pout), .poe(d_poe), .pout_d(d_pout_d), .poe_d(d_poe_d),
-        .cfg_we(blk_we), .cfg_addr(q_addr), .cfg_wdata(q_wdata), .wdr_in(wdr),
+        .cfg_we(blk_we), .cfg_addr(q_addr), .cfg_wdata(q_wdata), .wdr_in(wdr), .clr_in(clr_tb),
         .fifo_ready(fifo_ready), .tx_word(tx_word), .peer_in(peer_in),
         .tx_pull(d_pull), .rx_push(d_push), .rx_word(d_rx), .flag0(d_flag), .lfsr_val(d_lf),
         .o_fail(d_fail), .o_match2(d_m2));

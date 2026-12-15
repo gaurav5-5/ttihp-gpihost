@@ -58,6 +58,7 @@ module lk_eng_ref #(
         end
     end
     wire [95:0] rtgt;
+    wire [3:0]  scan_row;   // the table scan's row; the reference core answers from its full row-target bus
     wire        tlu, t_vld;
     wire [7:0]  tlu_addr;
     wire [31:0] t_word;
@@ -71,7 +72,7 @@ module lk_eng_ref #(
     wire        gnt;
     wire [31:0] m_dout;
     ce_slotsram #(.EN(0), .LK(LK), .AW(8), .SL(64), .A6(A6)) u_mem (
-        .clk(clk), .rst_n(rst_n), .c_run(1'b1), .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot_addr), .c_rtgt(rtgt), .c_word(slot_word),
+        .clk(clk), .rst_n(rst_n), .c_run(1'b1), .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot_addr), .c_scan_tgt(rtgt[scan_row*6 +: 6]), .o_scan_row(scan_row), .c_word(slot_word),
         .cfg_we(cfg_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
         .rq_hi(rq_hi), .rq_lo(rq_lo), .rq_we(rq_we), .rq_addr(rq_addr), .rq_din(rq_din), .rq_bm(rq_bm),
         .rq_gnt(gnt), .m_dout(m_dout), .busy(busy),
@@ -157,25 +158,36 @@ module lk_eng_new #(
             s2 <= s1;
         end
     end
-    wire [95:0] rtgt;
+    wire [3:0]  scan_row;
+    wire [5:0]  scan_tgt;
     wire        tlu, t_vld;
     wire [7:0]  tlu_addr;
     wire [31:0] t_word;
     wire [3:0]  pout_d, poe_d;
     wire        o_fail, o_match2;
+    // the shell's power-on clear (gp_cfg_bridge nclr): high from reset until the first clock edge; the blocks take it as clr_in
+    reg  nclr_tb;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            nclr_tb <= 1'b0;
+        end else begin
+            nclr_tb <= 1'b1;
+        end
+    end
+    wire clr_tb = !nclr_tb;
     ce_core #(.SA(6), .A1(1), .A2(1), .A3(1), .A4(1), .A5(1), .LF16(0), .LC(1), .LCLR(1), .A6(A6), .WEXT(1), .FLOP_MV(FLOP_MV)) u_core (
-        .clk(clk), .rst_n(rst_n), .c_run_in(run_o), .soft_rst(soft_rst), .wdr_in(wdr),
+        .clk(clk), .rst_n(rst_n), .c_run_in(run_o), .soft_rst(soft_rst), .wdr_in(wdr), .clr_in(clr_tb),
         .s(s2), .pout(pout), .poe(poe), .pout_d(pout_d), .poe_d(poe_d), .slot_addr(slot_addr), .slot_word(slot_word),
         .cfg_we(blk_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .fifo_ready(fifo_ready), .tx_word(tx_word), .peer_in(peer_in),
         .tx_pull(tx_pull), .rx_push(rx_push), .rx_word(rx_word), .flag0(flag0), .lfsr_val(lfsr_val), .dbg_match2(dbg_match2),
         .o_fail(o_fail), .o_match2(o_match2),
-        .o_rhit(rhit), .o_etrans(etrans), .o_ridx(ridx), .o_rtgt(rtgt), .o_slot_nxt(),
+        .o_rhit(rhit), .o_etrans(etrans), .o_ridx(ridx), .i_scan_row(scan_row), .o_scan_tgt(scan_tgt), .o_slot_nxt(),
         .o_tlu(tlu), .o_tlu_addr(tlu_addr), .tlu_vld(t_vld), .tlu_word(t_word));
     // ---- part 3: slot table, arbiter, macro
     wire        gnt;
     wire [31:0] m_dout;
     ce_slotsram #(.EN(0), .LK(LK), .AW(8), .SL(64), .A6(A6)) u_mem (
-        .clk(clk), .rst_n(rst_n), .c_run(run_o), .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot_addr), .c_rtgt(rtgt), .c_word(slot_word),
+        .clk(clk), .rst_n(rst_n), .c_run(run_o), .c_rhit(rhit), .c_etrans(etrans), .c_ridx(ridx), .c_slot(slot_addr), .c_scan_tgt(scan_tgt), .o_scan_row(scan_row), .c_word(slot_word),
         .cfg_we(blk_we), .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata),
         .rq_hi(rq_hi), .rq_lo(rq_lo), .rq_we(rq_we), .rq_addr(rq_addr), .rq_din(rq_din), .rq_bm(rq_bm),
         .rq_gnt(gnt), .m_dout(m_dout), .busy(busy),

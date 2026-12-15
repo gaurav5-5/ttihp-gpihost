@@ -39,7 +39,6 @@ module tb_cfg_bridge;
     wire [3:0]  busy_sb;                // busy of the block stand-ins (below)
     wire [2:0]  fifo_flush, rx_pop, tx_push;
     wire [5:0]  pipe_cfg;
-    wire [13:0] cfg_filt_bypass;
 
     gp_cfg_bridge #(.WDR_MODE(MODE)) dut (
         .clk(clk), .rst_n(rst_n),
@@ -48,7 +47,7 @@ module tb_cfg_bridge;
         .cfg_addr(cfg_addr), .cfg_wdata(cfg_wdata), .blk_we(blk_we), .pm_we(pm_we), .cfg_clr(cfg_clr),
         .e0_wdr(e0_wdr), .e1_wdr(e1_wdr), .e2_wdr(e2_wdr), .bx_wdr(bx_wdr), .pm_wdr(pm_wdr),
         .run_ctrl(run_ctrl), .blk_run(blk_run), .soft_rst(soft_rst), .fifo_flush(fifo_flush), .rx_pop(rx_pop),
-        .tx_push(tx_push), .pipe_cfg(pipe_cfg), .cfg_filt_bypass(cfg_filt_bypass),
+        .tx_push(tx_push), .pipe_cfg(pipe_cfg),
         .rx_head(rx_head), .tx_cnt(tx_cnt), .rx_cnt(rx_cnt), .tx_full(tx_full), .tx_empty(tx_empty),
         .rx_ovf(rx_ovf), .tx_ovf(tx_ovf), .busy(busy | busy_sb), .pi(pi), .bx_bo(bx_bo),
         .e_lfsr(e_lfsr), .e_flag0(e_flag0), .e_fail(e_fail), .e_rxsr(e_rxsr)
@@ -67,8 +66,12 @@ module tb_cfg_bridge;
                                            .clr(cfg_clr), .d(cfg_wdata), .dq(32'd0), .q(ff_q[gb*32 +: 32]));
         end
     endgenerate
-    ce_wcfg #(.W(20), .LAT(1)) upm (.clk(clk), .rst_n(rst_n), .we(pm_we && (cfg_addr[4:0] == 5'h00)),
+    ce_wcfg #(.W(20), .LAT(1)) upm (.clk(clk), .rst_n(rst_n), .we(pm_we && (cfg_addr[5:0] == 6'h00)),
                                     .clr(cfg_clr), .d(20'd0), .dq(pm_wdr), .q(pm_q));
+    // the pin matrix's bypass word (gp_pinmat u_byp: cfg_addr 0x20, data pm_wdr[13:0] = the inverse of the host word)
+    wire [13:0]  pmb_q;
+    ce_wcfg #(.W(14), .LAT(1)) upb (.clk(clk), .rst_n(rst_n), .we(pm_we && (cfg_addr[5:0] == 6'h20)),
+                                    .clr(cfg_clr), .d(14'd0), .dq(pm_wdr[13:0]), .q(pmb_q));
     // run counters: the "engines" keep counting while their run input (blk_run) is high; soft_rst clears them
     reg [15:0] rcnt [0:3];
     integer bi, bj, bm;
@@ -108,7 +111,6 @@ module tb_cfg_bridge;
     wire [3:0]  r3_blk_we, r3_run_ctrl, r3_blk_run, r3_soft_rst;
     wire [2:0]  r3_fifo_flush, r3_rx_pop, r3_tx_push;
     wire [5:0]  r3_pipe_cfg;
-    wire [13:0] r3_filt;
     gp_cfg_bridge #(.WDR_MODE(MODE)) dut3 (
         .clk(clk), .rst_n(rst_n),
         .mem_we(mem_we), .mem_addr(mem_addr), .mem_wdata(mem_wdata & ~{4'h0, strip}), .mem_rdata(r3_mem_rdata),
@@ -116,7 +118,7 @@ module tb_cfg_bridge;
         .cfg_addr(r3_cfg_addr), .cfg_wdata(r3_cfg_wdata), .blk_we(r3_blk_we), .pm_we(r3_pm_we), .cfg_clr(),
         .e0_wdr(), .e1_wdr(), .e2_wdr(), .bx_wdr(), .pm_wdr(),
         .run_ctrl(r3_run_ctrl), .blk_run(r3_blk_run), .soft_rst(r3_soft_rst), .fifo_flush(r3_fifo_flush),
-        .rx_pop(r3_rx_pop), .tx_push(r3_tx_push), .pipe_cfg(r3_pipe_cfg), .cfg_filt_bypass(r3_filt),
+        .rx_pop(r3_rx_pop), .tx_push(r3_tx_push), .pipe_cfg(r3_pipe_cfg),
         .rx_head(rx_head), .tx_cnt(tx_cnt), .rx_cnt(rx_cnt), .tx_full(tx_full), .tx_empty(tx_empty),
         .rx_ovf(rx_ovf), .tx_ovf(tx_ovf), .busy(busy | busy_sb), .pi(pi), .bx_bo(bx_bo),
         .e_lfsr(e_lfsr), .e_flag0(e_flag0), .e_fail(e_fail), .e_rxsr(e_rxsr)
@@ -156,8 +158,8 @@ module tb_cfg_bridge;
             n_sibchk = n_sibchk + 1;
             if ((((blk_run ^ r3_blk_run) | (soft_rst ^ r3_soft_rst)) & ~req_set) != 4'd0) n_sib = n_sib + 1;
             if ({blk_we, pm_we, fifo_flush, rx_pop, tx_push, pipe_cfg, cfg_addr, cfg_wdata[31:4], run_ctrl,
-                 cfg_filt_bypass, irq_att} !== {r3_blk_we, r3_pm_we, r3_fifo_flush, r3_rx_pop, r3_tx_push, r3_pipe_cfg,
-                 r3_cfg_addr, r3_cfg_wdata[31:4], r3_run_ctrl, r3_filt, r3_irq_att}) n_sib = n_sib + 1;
+                 irq_att} !== {r3_blk_we, r3_pm_we, r3_fifo_flush, r3_rx_pop, r3_tx_push, r3_pipe_cfg,
+                 r3_cfg_addr, r3_cfg_wdata[31:4], r3_run_ctrl, r3_irq_att}) n_sib = n_sib + 1;
             if ((reg_addr == 8'h04) && (((reg_rdata ^ r3_reg_rdata) & {4'hF, ~req_set}) != 8'd0)) n_sib = n_sib + 1;
             if ((mem_addr == 16'h3943) && (((mem_rdata ^ r3_mem_rdata) & {4'hF, ~req_set}) != 8'd0)) n_sib = n_sib + 1;
         end
@@ -227,7 +229,7 @@ module tb_cfg_bridge;
         .reg_we(reg_we), .reg_addr(reg_addr), .reg_rdata(), .irq_att(),
         .cfg_addr(), .cfg_wdata(d2_cfg_wdata), .blk_we(), .pm_we(), .cfg_clr(),
         .e0_wdr(d2_e0), .e1_wdr(d2_e1), .e2_wdr(d2_e2), .bx_wdr(d2_bx), .pm_wdr(d2_pm),
-        .run_ctrl(), .blk_run(), .soft_rst(), .fifo_flush(), .rx_pop(), .tx_push(), .pipe_cfg(), .cfg_filt_bypass(),
+        .run_ctrl(), .blk_run(), .soft_rst(), .fifo_flush(), .rx_pop(), .tx_push(), .pipe_cfg(),
         .rx_head(rx_head), .tx_cnt(tx_cnt), .rx_cnt(rx_cnt), .tx_full(tx_full), .tx_empty(tx_empty),
         .rx_ovf(rx_ovf), .tx_ovf(tx_ovf), .busy(busy), .pi(pi), .bx_bo(bx_bo),
         .e_lfsr(e_lfsr), .e_flag0(e_flag0), .e_fail(e_fail), .e_rxsr(e_rxsr)
@@ -419,7 +421,6 @@ module tb_cfg_bridge;
         expect("CB1 cfg_clr 1 during reset", cfg_clr, 1'b1);
         expect("CB1 no write enable during reset", {blk_we, pm_we}, 5'd0);
         expect("CB1 no strobe during reset", {soft_rst, fifo_flush, rx_pop, tx_push}, 13'd0);
-        expect("CB1 cfg_filt_bypass resets to 3FFF", cfg_filt_bypass, 14'h3FFF);
         expect("CB1 pipe_cfg resets to 0", pipe_cfg, 6'd0);
         expect("CB1 staged data 0 during reset", {e0_wdr, e1_wdr, e2_wdr, bx_wdr, pm_wdr} == 148'd0, 1'b1);
         nx = 0;
@@ -435,6 +436,7 @@ module tb_cfg_bridge;
         expect("CB1 E2 latch word 0", lat_q[95:64], 32'd0);
         expect("CB1 bx latch word 0", lat_q[127:96], 32'd0);
         expect("CB1 pinmat latch word 0", pm_q, 20'd0);
+        expect("CB1 bypass word 0 after the sweep (stored inverted: every input bypasses the filter)", pmb_q, 14'd0);
         expect("CB1 flop words 0", ff_q == 128'd0, 1'b1);
         expect("CB1 irq_att 0 after reset with all TX FIFOs empty (irq_mask resets to 0)", irq_att, 1'b0);
         rreg(8'h02, b); expect("CB1 REG 0x02 irq_mask reads 0 after reset", b, 8'h00);
@@ -475,12 +477,29 @@ module tb_cfg_bridge;
         bwr(16'h0043, 8'hEE);
         expect("CB10 lone byte 3 reuses staged lanes", lat_q[31:0], 32'hEECCBBAA);
 
+        // ---- CB15 a committed word is consumed before the next word's lanes arrive: at the fastest byte spacing (8 clocks) the
+        //      lanes 0..2 of the next word do not disturb the latch word, the flop word or the TX push data of the commit before ----
+        clear_counts;
+        wwr(12'h010, 32'h13572468);                                // the E0 latch word of the stand-in
+        bwr(16'h0050, 8'hF0); bwr(16'h0051, 8'hF1); bwr(16'h0052, 8'hF2);
+        expect("CB15 E0 latch word kept while the next word's lanes arrive", lat_q[31:0], 32'h13572468);
+        expect("CB15 one E0 write only", n_blk[0], 1);
+        wwr(12'hE30, 32'hA5C3_5A3C);                               // TX push 0
+        bwr(16'h3A00, 8'h11); bwr(16'h3A01, 8'h22); bwr(16'h3A02, 8'h33);
+        expect("CB15 TX push data of the push before the lanes", push_data[0], 32'hA5C35A3C);
+        expect("CB15 E0 latch word still kept", lat_q[31:0], 32'h13572468);
+        bwr(16'h3A03, 8'h44);                                      // byte 3 commits (waddr 0xE80: no block, no strobe)
+        expect("CB15 the lanes written one by one form the word", cfg_wdata, 32'h44332211);
+        expect("CB15 E0 latch word still kept after that commit", lat_q[31:0], 32'h13572468);
+        wwr(12'h010, 32'hEECCBBAA);                                // back to the word CB9 expects
+
         // ---- CB9 byte addresses with mem_addr[15:14] != 0 are ignored ----
         clear_counts;
         bwr(16'h4040, 8'h01); bwr(16'h4041, 8'h02); bwr(16'h4042, 8'h03); bwr(16'h4043, 8'h04);
         bwr(16'hF888, 8'h01); bwr(16'hF889, 8'h00); bwr(16'hF88A, 8'h00); bwr(16'hF88B, 8'h00);
         expect("CB9 no commit above 0x3FFF", n_blk[0] + n_blk[1] + n_blk[2] + n_blk[3] + n_pm, 0);
         expect("CB9 E0 word unchanged", lat_q[31:0], 32'hEECCBBAA);
+        expect("CB9 byte writes above 0x3FFF do not touch the command word", cfg_wdata, 32'hEECCBBAA);
         expect("CB9 run_ctrl untouched by 0xF888 (alias of 0xE22 if bits 15:14 were dropped)", run_ctrl, 4'd0);
 
         // ---- CB3 one run_ctrl, three write paths, two read paths ----
@@ -563,9 +582,19 @@ module tb_cfg_bridge;
         expect("CB5 TX push data E2", push_data[2], 32'h0000E032);
         expect("CB5 TX push data held after the push", cfg_wdata, 32'h0000E033);
 
-        // ---- CB6 cfg_filt_bypass ----
+        // ---- CB6 glitch-filter bypass word: a pin-matrix write (pm_we, cfg_addr 0x20) whose data bits 13:0 are staged inverted ----
+        clear_counts;
         wwr(12'hE20, 32'hFFFF1234);
-        expect("CB6 cfg_filt_bypass written", cfg_filt_bypass, 14'h1234);
+        expect("CB6 0xE20 is one pin-matrix write", n_pm, 1);
+        expect("CB6 0xE20 cfg_addr", cfg_addr, 10'h220);
+        expect("CB6 0xE20 stored inverted (filter-enable word)", pmb_q, 14'h2DCB);
+        wwr(12'hE00, 32'hFFFF1234);
+        expect("CB6 0xE00 data not inverted", pm_q[13:0], 14'h1234);
+        expect("CB6 0xE00 does not touch the bypass word", pmb_q, 14'h2DCB);
+        wwr(12'hE20, 32'h00000000);
+        expect("CB6 0xE20 all filters on: stored all ones", pmb_q, 14'h3FFF);
+        wwr(12'hE20, 32'h00003FFF);
+        expect("CB6 0xE20 all bypass: stored 0", pmb_q, 14'h0000);
 
         // ---- CB7 readback through mem_rdata and reg_rdata ----
         rwr(8'h03, 8'h06);
@@ -640,7 +669,7 @@ module tb_cfg_bridge;
                 13: begin wa_t = 12'hE1D; dec_t = 4; end      // last output-pad word
                 14: begin wa_t = 12'hE1E; dec_t = 4; end
                 15: begin wa_t = 12'hE1F; dec_t = 4; end      // last word of the pin-matrix range
-                16: begin wa_t = 12'hE20; dec_t = 5; end      // control word: no write enable
+                16: begin wa_t = 12'hE20; dec_t = 4; end      // glitch-filter bypass word: a pin-matrix write
                 17: begin wa_t = 12'hE30; dec_t = 5; end      // TX push E0: no write enable
                 18: begin wa_t = 12'hE3F; dec_t = 5; end
                 19: begin wa_t = 12'hE40; dec_t = 5; end
