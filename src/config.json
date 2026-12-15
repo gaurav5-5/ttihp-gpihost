@@ -6,6 +6,7 @@
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.3,
   "GRT_RESIZER_SETUP_SLACK_MARGIN": 2.5,
   "MAX_TRANSITION_CONSTRAINT": 1.0,
+  "RSZ_DONT_TOUCH_RX": "u_wdr_dly|wdr_neg",
   "CTS_APPLY_NDR": "none",
   "LAYERS_RC": {
     "*": {
