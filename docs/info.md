@@ -225,6 +225,16 @@ These come from the verified RTL and its tests.
 11. HOST_IRQ gives one rising edge per frame, at completion.
 12. If the pop word of 0xE21 is used, it also rewrites pipe config from word
     bits [21:16], so it must carry the current pipe config.
+13. Keep HOST_FRM_N high for at least H = max(N, 4) clocks before a frame
+    starts. A fall after a shorter high time is ignored, and so is the rest
+    of that frame: no answer, no HOST_IRQ. Waiting for the answer of the
+    previous frame already gives this. After reset, keep HOST_FRM_N high for
+    at least 4 clocks after `rst_n` rises, and do not hold it low while reset
+    is released.
+14. End a frame by raising HOST_FRM_N only after the last bit has been on
+    HOST_DIN for at least floor(N/2) + 1 clocks. If HOST_FRM_N rises earlier,
+    the last byte is dropped with no answer and no HOST_IRQ; the bytes before
+    it stay committed.
 
 
 ## How to test
@@ -323,11 +333,19 @@ Tiny Tapeout pins and checks, in order:
    bytes from the pin. This is the check of the SRAM engine that also runs
    on the netlist.
 
-Run it with `make` in `test/`. With `GATES=yes` the test of the design that
-was hardened runs on its gate-level netlist: `test.py` for GPIHost (step 6 is
-then skipped with a logged reason, because those signals do not exist in a
-netlist), `test_placeholder.py` for the placeholder. The header of
-`test/Makefile` explains how it chooses.
+`test/test_paths.py` adds six path tests, one per scenario file
+`test/paths_<name>.trace` (`events`, `peers`, `pads`, `reset`, `drive`,
+`lookup`). Each loads a small program, runs it and compares the status words,
+FIFO counts, pins and LUT fabric outputs with the values of the Python cycle
+model. They reach the wires of the chip top that the smoke test does not use,
+and read no signal inside the design.
+
+Run them with `make` in `test/`. With `GATES=yes` the tests of the design that
+was hardened run on its gate-level netlist: `test.py` and `test_paths.py` for
+GPIHost (step 6 is then skipped with a logged reason, because those signals do
+not exist in a netlist), `test_placeholder.py` for the placeholder. The header
+of `test/Makefile` explains how it chooses; `test/README.md` gives the netlist
+path.
 
 ### Reading a protocol result
 
@@ -338,23 +356,26 @@ for the order.
 
 ### What has been verified
 
-The layout results below are from the layout run of 9 December 2026 (LibreLane
-3.1.0.dev4, clock 20 ns). Timing corners: slow 1.08 V 125 C, typical 1.20 V
-25 C, fast 1.32 V -40 C.
+The layout results below are from the layout run of 15 December 2026 (LibreLane
+3.1.0.dev4, clock 20 ns), the layout of the current sources. The simulation
+results are from 12 to 15 December 2026 on the same RTL. Timing corners: slow
+1.08 V 125 C, typical 1.20 V 25 C, fast 1.32 V -40 C.
 
 | Item | Status |
 |---|---|
-| Host link, configuration bridge, FIFOs and pin matrix, each in RTL simulation | Done, as reported by the test authors: 60 of 60 test benches passed, and all 84 deliberately broken variants were caught. |
+| Host link, configuration bridge, FIFOs and pin matrix, each in RTL simulation (`tools/verify/shell/`) | Every test bench passes (0 failed), and all 152 deliberately broken copies of these blocks (planted faults) are caught. |
 | Pin matrix open-drain rule and input filter | Formally proven by k-induction on the pin matrix block (unbounded proof; the harness checks 24 steps). |
-| Engines and LUT fabric, each in RTL simulation | Block tests exist. The sources for this page do not give their results. |
-| Python reference model of the whole chip | Frame builder and model have pytest tests (not re-run for this page). |
-| Synthesis in the layout flow (typical corner, cell area, before placement) | 457,372 um2, as the flow's synthesis report gives it. Measured. |
-| Layout (place and route) | Done. After placement and timing repair the cells take 613,675 um2 and the SRAM macro 49,488 um2; the tile is 54.9 % full. The router reports 0 design-rule errors and 0 antenna violations, and the layout matches the netlist (LVS, 0 differences). |
-| Static timing, all three corners | No setup and no hold violation. Smallest setup margin on a path that ends at a flip-flop: +2.11 ns (slow corner). Smallest hold margin: +0.079 ns (fast corner). The flow repairs slew after global routing; 396 pins are still over the slew limit at the slow corner (17 typical, 1 fast) and are reported. |
+| Engines and LUT fabric, each in RTL simulation (`tools/verify/blocks/`) | 47 checks pass, 0 fail. E2 runs in lock-step with a reference engine (an earlier version of the same engine, so not an independent design) on random programs that must visit every slot and fire every reaction row. |
+| Python reference model of the whole chip (`tools/gpihost/`) | 46 pytest tests pass. |
+| Protocol scenarios (`tools/verify/protocols/`) | 16 of 16 checks pass: the model and the RTL give the same pins and FIFO words on every clock, and independent protocol checkers accept them. |
+| Chip top (`tools/verify/top/`) | 17 checks pass, 0 fail. Of 74 planted faults in the chip top, 73 are caught; the one survivor cannot be seen at any pin. |
+| Synthesis in the layout flow (typical corner, cell area, before placement) | 443,351 um2, as the flow's synthesis report gives it. Measured. |
+| Layout (place and route) | Done. After placement and timing repair the cells take 588,764 um2 and the SRAM macro 49,488 um2; the tile is 52.8 % full. The router reports 0 design-rule errors and 0 antenna violations, and the layout matches the netlist (LVS, 0 differences). |
+| Static timing, all three corners | No setup and no hold violation. Smallest setup margin on a path that ends at a flip-flop: +2.161 ns (slow corner). Smallest hold margin: +0.132 ns (fast corner). The flow repairs slew after global routing; 86 pins are still over the slew limit at the slow corner (10 typical, 1 fast), and 1 or 2 SRAM output pins, depending on the corner, are over the capacitance limit (worst 0.0651 pF against 0.0640 pF). Both are reported, not repaired. |
 | Hand-placed hold-delay cells of the latch write-data stages | All 116 are present and connected in the final netlist (`tools/verify/top/check_dly.py`). |
 | Design-rule check | The Tiny Tapeout precheck, run locally, passes 10 of 10 checks, the KLayout SG13CMOS5L design-rule check included. Local KLayout 0.30.12; the submission precheck uses 0.30.8. The Magic design-rule check was not run. |
-| Full-chip RTL test (`test/`, see above) | Passes. Checked to fail when the reset value of an output enable or the run input of E2 is broken. |
-| Gate-level simulation | The same test passes on the netlist of the routed layout: steps 1 to 5 and step 7 (step 6 reads internal signals and is skipped). Functional cell models, no back-annotated delays. |
+| Full-chip RTL test (`test/`, see above) | 7 of 7 tests pass (`test.py` and the six path tests). |
+| Gate-level simulation | The same 7 tests pass on the netlist of the routed layout (step 6 of `test.py` reads internal signals and is skipped). Functional cell models, no back-annotated delays. |
 | Simulation with back-annotated delays, Magic design-rule check, the precheck on the Tiny Tapeout servers | Not done. |
 | Silicon | Not available. |
 
@@ -366,8 +387,17 @@ and come from simulation.
 
 A host that drives the 4-pin link and the chip clock, for example:
 
-- the Tiny Tapeout demo board's RP2040, driving `ui_in[6]`, `ui_in[7]` and
-  `clk`, and reading `uo_out[6]` and `uo_out[7]`
+- the Tiny Tapeout demo board's microcontroller (RP2350B on current boards,
+  RP2040 on older ones), driving `ui_in[6]`, `ui_in[7]` and `clk`, and
+  reading `uo_out[6]` and `uo_out[7]`. Use one PIO state machine: it makes
+  the chip clock itself and moves the two host inputs and samples the two
+  host outputs on that clock, with DMA feeding it. By estimate, plain
+  software timing on the processor is too slow for the link at the chip
+  clock. This was simulated against the RTL of the whole chip at 50 MHz:
+  every frame of the smoke test is answered at N = 3 and 4 whatever the
+  phase between the host's data and the clock; N = 1 and 2 work only with
+  that phase set on the board. It has not been run on a board, and the PIO
+  program has not been written yet.
 - or any microcontroller or FPGA that can send bit-serial frames at the chip
   clock divided by N
 

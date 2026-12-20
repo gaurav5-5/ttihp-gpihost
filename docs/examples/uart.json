@@ -1,0 +1,6 @@
+{
+  "e0": "uart_tx.pdl",
+  "e2": "uart_rx.pdl",
+  "pinmat": {"0xE02": "0x08", "0xE18": "0x40"},
+  "run_mask": 5
+}

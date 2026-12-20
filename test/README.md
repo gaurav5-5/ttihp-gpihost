@@ -1,36 +1,42 @@
-# Sample testbench for a Tiny Tapeout project
+# Tests of the GPIHost chip
 
-This is a sample testbench for a Tiny Tapeout project. It uses [cocotb](https://docs.cocotb.org/en/stable/) to drive the DUT and check the outputs.
-See below to get started or for more information, check the [website](https://tinytapeout.com/hdl/testing/).
-
-## Setting up
-
-1. Edit [Makefile](Makefile) and modify `PROJECT_SOURCES` to point to your Verilog files.
-2. Edit [tb.v](tb.v) and replace `tt_um_example` with your module name.
+These tests drive the chip only through its Tiny Tapeout pins, the way a host on the demo board would. They use
+[cocotb](https://docs.cocotb.org/en/stable/) (version in `requirements.txt`) and Icarus Verilog, and the host link
+driver in `hostlib.py`. The same tests run on the RTL and on the gate-level netlist of a finished layout.
 
 ## How to run
 
-To run the RTL simulation:
+RTL simulation, from this directory:
 
 ```sh
 make -B
+python -m cocotb_tools.check_results results.xml   # non-zero exit if a test failed
 ```
 
-To run gatelevel simulation, first harden your project and copy `../runs/wokwi/results/final/verilog/gl/{your_module_name}.v` to `gate_level_netlist.v`.
+The SRAM macro and delay-cell models the RTL run needs are in `models/` (copies of the IHP PDK models, Apache-2.0,
+headers kept). No PDK is needed.
 
-Then run:
+Gate-level simulation of a finished layout:
 
-```sh
-make -B GATES=yes
-```
+1. Copy the netlist of the layout to this directory. After a local run of the Tiny Tapeout flow it is
+   `../runs/<run-tag>/final/nl/tt_um_gaurav5_5_gpihost.nl.v`; the GitHub `gds` workflow copies it by itself.
 
-If you wish to save the waveform in VCD format instead of FST format, edit tb.v to use `$dumpfile("tb.vcd");` and then run:
+   ```sh
+   cp ../runs/<run-tag>/final/nl/tt_um_gaurav5_5_gpihost.nl.v gate_level_netlist.v
+   ```
 
-```sh
-make -B FST=
-```
+2. Set `PDK_ROOT` to the directory that contains `ihp-sg13cmos5l/` (the cell and SRAM models are read from it), then
+   run:
 
-This will generate `tb.vcd` instead of `tb.fst`.
+   ```sh
+   make -B GATES=yes
+   ```
+
+Icarus Verilog 12 does not simulate the PDK cell models (the flip-flops stay unknown); the gate-level runs of this
+project used Icarus Verilog 14.0 (development build). The header of the `Makefile` explains how it chooses the design
+and the test modules.
+
+To save the waveform as VCD instead of FST, change `tb.v` to `$dumpfile("tb.vcd");` and run `make -B FST=`.
 
 ## How to view the waveform file
 
@@ -46,7 +52,7 @@ Using Surfer
 surfer tb.fst
 ```
 
-## What the tests of the GPIHost chip check
+## What the tests check
 
 `make -B` runs two cocotb modules (see `COCOTB_TEST_MODULES` in the Makefile). Both drive the chip only through the
 Tiny Tapeout pins and use the host link driver of `hostlib.py`.
@@ -59,3 +65,6 @@ Tiny Tapeout pins and use the host link driver of `hostlib.py`.
 The trace files are written, not typed: `tools/verify/top/make_path_traces.py test` rewrites all `paths_*.trace` (and
 `tools/verify/top/make_smoke_trace.py` the smoke traces), and `tools/verify/top/run_top_checks.sh` fails if a file in
 this directory is not what the generator writes. The file format is in the docstring of `hostlib.py`.
+
+`test_placeholder.py` tests the Tiny Tapeout example design. It runs only when `src/` holds that design (see the
+`Makefile` header).

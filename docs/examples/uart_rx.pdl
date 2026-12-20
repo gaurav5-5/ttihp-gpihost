@@ -1,0 +1,24 @@
+# uart_rx.pdl: UART receiver, 8N1, least significant bit first, for E2.
+# 50 MHz clock, 115200 baud. Signal 0 (s0) is the RX line.
+# A good byte is pushed into the RX FIFO as a word with the byte in bits 31:24.
+# A low stop bit pushes nothing and raises flag0.
+ctrl   pre=13 msb=0             # one slice = 14 clocks; LSB first
+timing HALF period=15           # start edge to the middle of the start bit
+timing BIT  period=31           # one bit time
+timing TAIL period=10           # the stop slot ends before the stop bit does
+
+char   SMP e0=smp               # sample s0 into the RX shift register
+char   CHK e0=cmp               # compare s0 with the TX data bit (0 here)
+
+cell   FALL0 fn="a"     a=f0    # falling edge of s0
+cell   FAIL  fn="a"     a=fail  # the start-bit check failed
+cell   LOW0  fn="not a" a=s0    # s0 is low
+
+slot   IDLE  timing=HALF start=c:FALL0 next=CHECK   # wait for the edge, then half a bit
+slot   CHECK timing=BIT  s0=CHK next=DATA           # middle of the start bit: must be 0
+slot   DATA  timing=BIT  rep=7 s0=SMP next=STOP     # middle of each data bit: sample
+slot   STOP  timing=TAIL next=IDLE                  # middle of the stop bit
+
+row    scope=CHECK when=c:FAIL   goto=IDLE            # it was a glitch: back to idle
+row    scope=STOP  when=c:LOW0   goto=IDLE do=raise   # stop bit low: framing error
+row    scope=STOP  when=rep_done goto=IDLE do=push    # good byte: push it

@@ -1,0 +1,11 @@
+{
+  "e0": "uart_tx.pdl",
+  "e2": "uart_rx.pdl",
+  "bx": {
+    "files": ["tx_invert.v"],
+    "top": "tx_invert",
+    "pinmap": {"in": {"tx": "e0_pout0"}, "out": {"tx_n": "bo0"}}
+  },
+  "pinmat": {"0xE02": "0x08", "0xE18": "0x40", "0xE19": "0x4C"},
+  "run_mask": 13
+}
