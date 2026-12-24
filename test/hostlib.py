@@ -18,6 +18,8 @@ Part 2  trace files. Two kinds:
           blk <byte addr> <n> <hex>   BLOCK_READ of n bytes from the byte address; the n data bytes must be the hex
                                       bytes, and the CRC and the final 0xA5 of the answer must be right
           chk <uo_out[5:0]> <uio_out> <uio_oe>   all three ports now, in hex (every bit must be 0 or 1, none unknown)
+          poll <addr> <mask> <value>  REG_READ of register addr, up to 8 times, until (answer and mask) is value (hex)
+          irq <0|1>                   HOST_IRQ must have this level for 16 clocks, with the host link idle
         Frame lines of an old trace parse as before. A path trace starts with "reset".
 """
 
@@ -191,6 +193,10 @@ def parse_path_trace(path):
                 steps.append(("blk", int(parts[1], 16), n, want))
             elif key == "chk":
                 steps.append(("chk", int(parts[1], 16), int(parts[2], 16), int(parts[3], 16)))
+            elif key == "poll":
+                steps.append(("poll", int(parts[1], 16), int(parts[2], 16), int(parts[3], 16)))
+            elif key == "irq":
+                steps.append(("irq", int(parts[1])))
             else:
                 n = int(key)
                 data = [int(x, 16) for x in parts[1 : 1 + n]]
@@ -286,6 +292,20 @@ async def play_path_trace(dut, path):
                       "BLOCK_READ 0x%04x (%d bytes): got %s, expected %s, then CRC and A5" % (
                           addr, n, " ".join("%02x" % b for b in got[:n]), " ".join("%02x" % b for b in want)))
             await clocks(dut, GAP)
+        elif kind == "poll":
+            seen = []
+            while len(seen) < 8 and (not seen or seen[-1] is None or (seen[-1] & step[2]) != step[3]):
+                got = await host.read([0x02, step[1]], 1, div=DIV, irq_wait=4000)
+                seen.append(None if got is None else got[0])
+                await clocks(dut, GAP)
+            check(seen[-1] is not None and (seen[-1] & step[2]) == step[3], "REG_READ 0x%02x polled: got %s, expected %02x under mask %02x" % (
+                step[1], " ".join("none" if v is None else "%02x" % v for v in seen), step[3], step[2]))
+        elif kind == "irq":
+            got = ""
+            for _ in range(16):
+                await FallingEdge(dut.clk)
+                got += bit(dut.uo_out, IRQ)
+            check(got == str(step[1]) * 16, "HOST_IRQ while idle: got %s, expected %d in every clock" % (got, step[1]))
         else:
             await FallingEdge(dut.clk)
             got = (port_bits(dut.uo_out, 6), port_bits(dut.uio_out, 8), port_bits(dut.uio_oe, 8))

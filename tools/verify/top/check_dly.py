@@ -5,7 +5,7 @@ cell exclusion, and the SRAM macro instance (`RM_IHPSG13_1P_256x32_c2_bm_bist`) 
 Supports both elaborated RTL netlists (`run_top_checks.sh`) and synthesis / post-route gate-level netlists (`.nl.v`
 and power-pin `.pnl.v`):
   1. Exactly one `RM_IHPSG13_1P_256x32_c2_bm_bist` instance and zero `sg13cmos5l_IOPad*` instances.
-  2. Exactly `--expect` (default 148) `u_wdr_dly` instances, every one mapped to `sg13cmos5l_dlygate4sd3_1`
+  2. Exactly `--expect` (default 116) `u_wdr_dly` instances, every one mapped to `sg13cmos5l_dlygate4sd3_1`
      (ignoring unrelated hold-repair `dlygate4sd3_1` cells inserted elsewhere by the layout flow).
   3. On gate-level netlists (`sg13cmos5l_dfrbpq_*` and `sg13cmos5l_dlhq_*` present):
      - every `u_wdr_dly[k].A` traces upstream through 0..N non-inverting `buf_*`/`dlygate*`/`assign` hops to a
@@ -123,7 +123,7 @@ def check_latch_sources(clean, stage_outputs, specs):
     return errors, parts
 
 
-def check_netlist(path, expect=148, allow_unconnected=(), latch_stages=()):
+def check_netlist(path, expect=116, allow_unconnected=(), latch_stages=()):
     allow_set = set(allow_unconnected)
     with open(path) as fh:
         clean = _strip_comments_and_attrs(fh.read())
@@ -272,7 +272,7 @@ def check_netlist(path, expect=148, allow_unconnected=(), latch_stages=()):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("netlist")
-    ap.add_argument("--expect", type=int, default=148)
+    ap.add_argument("--expect", type=int, default=116)
     ap.add_argument(
         "--allow-unconnected-stage",
         action="append",

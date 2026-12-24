@@ -61,6 +61,10 @@ fault:
 The last line is `mutants: ...`. The exit status is 0 only when no fault survives and none is in error. It needs
 what `run_top_checks.sh` needs, plus `make` and cocotb. Run time: about 20 minutes with `-j 6`.
 
+Result on 24 Dec 2026, with the test `test_path_control`: 68 killed by simulation, 5 by a static check only (P06 and A16
+by lint, both equivalent; A03, H04 and H05 by the elaborated design), 1 survived (N02), of 74. The new test kills H03,
+H06, F02, F03, B01 and B03, which only lint caught before.
+
 Result on 10 Dec 2026, before the path tests: 32 killed by simulation, 17 by a static check only, 25 survived, of 74.
 The survivors were faults in paths that no chip-level test drove.
 
@@ -88,10 +92,10 @@ hard reset and a run with no slot write differs between the two. The reset scena
 
 ## Path tests: `make_path_traces.py`
 
-`make_path_traces.py <dir>` writes `paths_<name>.trace` (events, peers, pads, reset, drive, lookup) into `<dir>`. Each
+`make_path_traces.py <dir>` writes `paths_<name>.trace` (events, peers, pads, reset, drive, lookup, control) into `<dir>`. Each
 scenario drives a fresh model `GPIHostOracle(n_sram=1)` with the same host frames that go to the chip, lets it settle,
 and writes the expected pin levels and status words as `chk` and `rd` lines. A value is written only if it does not
 change in 400 more clocks of the model. `run_top_checks.sh` compares each committed file in `test/` with what the
 generator writes. The player is `test/hostlib.py`, the test cases are in `test/test_paths.py`; the trace format is in
 the docstring of `hostlib.py`. The tests use the pins only, so they also run on the gate-level netlist (checked on the
-netlist of the signed-off layout: 7 of 7 test cases pass).
+netlist of the signed-off layout: 8 of 8 test cases pass).

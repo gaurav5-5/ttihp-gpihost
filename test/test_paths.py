@@ -57,3 +57,8 @@ async def test_path_drive(dut):
 @cocotb.test()
 async def test_path_lookup(dut):
     await run_trace(dut, "lookup")
+
+
+@cocotb.test()
+async def test_path_control(dut):
+    await run_trace(dut, "control")

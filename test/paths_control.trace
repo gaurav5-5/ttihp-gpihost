@@ -1,0 +1,56 @@
+# path trace control, written by tools/verify/top/make_path_traces.py (format: test/hostlib.py)
+reset
+23 10 00 00 10 00 01 00 00 0c 00 00 10 00 00 00 00 00 00 00 00 00 79 ae
+23 10 00 04 10 00 01 00 00 00 02 00 00 00 03 00 00 00 02 00 00 00 88 27
+15 10 00 08 08 00 00 00 00 00 06 00 00 00 f1 e4
+15 10 80 08 08 00 c5 ff ff 00 c9 ff ff 00 42 b2
+11 10 c0 08 04 00 c1 00 24 00 da e3
+15 10 00 09 08 00 00 10 00 00 04 00 00 00 f3 be
+19 10 00 20 0c 00 61 04 00 00 01 00 00 80 02 00 00 80 aa 06
+19 10 00 24 0c 00 01 00 00 00 01 00 00 00 02 00 00 00 60 4b
+23 10 00 28 10 00 00 00 00 00 01 00 00 00 02 00 00 00 2a 00 00 00 68 59
+11 10 80 28 04 00 85 f0 ff 00 cc 27
+11 10 c0 28 04 00 22 09 08 00 76 39
+11 10 00 29 04 00 00 10 00 00 4b 74
+11 10 40 29 04 00 aa aa 03 00 53 14
+11 10 00 38 04 00 0f 80 04 00 a4 7d
+11 10 08 38 04 00 00 00 04 00 55 13
+11 10 60 38 04 00 48 00 00 00 e1 ea
+11 10 c0 38 04 00 d4 c3 b2 a1 4c ad
+wait 150
+4 01 04 05 fe
+wait 150
+pins 01 00
+4 01 03 01 fd
+wait 300
+# only E0 runs: busy = E0 (the count bytes only of the status word: byte 3 holds busy), one RX word, one TX word; E2 does not follow its input, which is high
+chk 00 00 00
+poll 04 0f 01
+blk 3940 3 09 00 00
+rd 05 08
+# interrupt: off without a mask, on for the waiting RX word of E0, off again without the mask
+irq 0
+4 01 02 01 fc
+irq 1
+4 01 02 00 fd
+irq 0
+# the host pops the RX word: the count is 0 and the same mask gives no interrupt
+4 01 05 01 fb
+blk 3940 3 01 00 00
+rd 05 00
+4 01 02 01 fc
+irq 0
+4 01 02 00 fd
+# the host flushes the FIFOs of E0: the TX word is gone
+11 10 84 38 04 00 00 01 00 00 42 d1
+wait 20
+blk 3940 3 00 00 00
+# only E2 runs: with the pin of E0 high and its own low it drives 0, the other way round 1
+pins 02 00
+4 01 03 04 f8
+wait 300
+chk 00 00 00
+rd 04 00
+pins 01 00
+wait 100
+chk 01 00 00

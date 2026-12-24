@@ -75,6 +75,14 @@ def run(mask):
     return gpmodel.reg_write_frame(0x03, mask)
 
 
+def irq_mask(mask):
+    return gpmodel.reg_write_frame(0x02, mask)
+
+
+def rx_pop(mask):
+    return gpmodel.reg_write_frame(0x05, mask)
+
+
 def soft_reset(mask):
     return gpmodel.reg_write_frame(0x04, mask)
 
@@ -141,6 +149,20 @@ class Scenario:
         self.lines.append("rd %02x %02x" % (addr, value))
         return value
 
+    def poll(self, addr, mask, value):
+        """A register field that changes all the time: the chip must show value within 8 reads. The model must show it in
+        at least half of the next SETTLE clocks."""
+        fr = gpmodel.reg_read_frame(addr)
+        probe = copy.deepcopy(self.o)
+        hits = 0
+        for _ in range(SETTLE):
+            probe.step(ui_in6=self.ui, uio_in=self.uio)
+            if (probe.apply_host_frame(fr)[0] & mask) == value:
+                hits += 1
+        if 2 * hits < SETTLE:
+            raise ValueError("REG_READ 0x%02x shows %02x under mask %02x in %d of %d clocks only" % (addr, value, mask, hits, SETTLE))
+        self.lines.append("poll %02x %02x %02x" % (addr, mask, value))
+
     def blk(self, word, nbytes):
         """BLOCK_READ of nbytes from word address `word` (4 bytes per word)."""
         fr = gpmodel.block_read_frame(word * 4, nbytes)
@@ -160,6 +182,20 @@ class Scenario:
         uo, out, oe = self._settled("the output pins", fn)
         self.lines.append("chk %02x %02x %02x" % (uo, out, oe))
         return uo, out, oe
+
+    def irq(self):
+        """The level of HOST_IRQ while the host link is idle: any attention source that the mask lets through."""
+        def fn(model):
+            rx_ne = sum((1 if model.rx_fifos[e] else 0) << e for e in range(3))
+            tx_empty = sum((0 if model.tx_fifos[e] else 1) << e for e in range(3))
+            ovf = int(any(model.tx_ovf) or any(model.rx_ovf))
+            if model.irq_mask & 0x80:
+                raise ValueError("irq() does not model the flag0 source (mask bit 7)")
+            return int((model.irq_mask & ((ovf << 6) | (tx_empty << 3) | rx_ne)) != 0)
+
+        value = self._settled("HOST_IRQ", fn)
+        self.lines.append("irq %d" % value)
+        return value
 
     def text(self):
         return "\n".join(self.lines) + "\n"
@@ -379,6 +415,22 @@ slot END timing=T6 rep=forever
 row scope=S7 when=bitcnt goto=L do=lookup
 tlu base=2 bytes="%s"
 """ % ("\n".join(slots), " ".join("%02X" % v for v in LOOKUP_TABLE))
+
+
+# Control test, E0: takes four samples of a constant 1, pushes the RX word once, and then changes slot every 6 clocks
+# for ever, so that it fetches slot words, and its busy bit is 1, in 5 of 6 clocks.
+PUSH_BUSY_PDL = """
+ctrl pre=0 msb=1
+thr 4
+timing T6 period=6
+timing T10 period=10
+char SMP e0=smp
+slot S0 timing=T6 rep=3 s0=SMP next=P
+slot P timing=T10 next=Q
+slot Q timing=T6 next=R
+slot R timing=T6 next=Q
+row scope=S0 when=bitcnt goto=P do=push
+"""
 
 
 # ---------------------------------------------------------------- part 4: the scenarios
@@ -612,6 +664,56 @@ def scenario_lookup(arch):
     return sc
 
 
+def scenario_control(arch):
+    """What the host controls and is told. E0 pushes one RX word and is busy most of the time; E2 follows its own input pin
+    (ui_in[0]) to uo_out[0]; the s3 input of E0 is another pin (ui_in[1]).
+
+    Shows at the pins: the run bit of E0 does not start E2 and the run bit of E2 does; the busy bit of E0; the interrupt
+    of a waiting RX word, on and off by its mask; the RX pop; the FIFO flush; E2 sees its own pins, not those of E0."""
+    sc = Scenario(arch)
+    pm = pinmat_frames(in_sel={0: 15 | (9 << 15), 2: (8 << 15)}, uo={0: uo_word(8, 1)})
+    start_frames(sc, e0=asm(PUSH_BUSY_PDL, 0), e2=asm(DRIVE_PDL, 2), pinmat=pm)
+    sc.frames(tx_push_frames(0, [0xA1B2C3D4]))
+    sc.wait(150)
+    sc.frame(soft_reset(0x5))
+    sc.wait(150)
+    sc.pins(0b000001, 0)
+    sc.frame(run(0x1))
+    sc.wait(300)
+    sc.note("only E0 runs: busy = E0 (the count bytes only of the status word: byte 3 holds busy), one RX word, one TX word; E2 does not follow its input, which is high")
+    sc.chk()
+    sc.poll(0x04, 0x0F, 0x01)
+    sc.blk(0xE50, 3)
+    sc.rd(0x05)
+    sc.note("interrupt: off without a mask, on for the waiting RX word of E0, off again without the mask")
+    sc.irq()
+    sc.frame(irq_mask(0x01))
+    sc.irq()
+    sc.frame(irq_mask(0x00))
+    sc.irq()
+    sc.note("the host pops the RX word: the count is 0 and the same mask gives no interrupt")
+    sc.frame(rx_pop(0x1))
+    sc.blk(0xE50, 3)
+    sc.rd(0x05)
+    sc.frame(irq_mask(0x01))
+    sc.irq()
+    sc.frame(irq_mask(0x00))
+    sc.note("the host flushes the FIFOs of E0: the TX word is gone")
+    sc.frames(word_frames(0, {0xE21: 0x1 << 8}))
+    sc.wait(20)
+    sc.blk(0xE50, 3)
+    sc.note("only E2 runs: with the pin of E0 high and its own low it drives 0, the other way round 1")
+    sc.pins(0b000010, 0)
+    sc.frame(run(0x4))
+    sc.wait(300)
+    sc.chk()
+    sc.rd(0x04)
+    sc.pins(0b000001, 0)
+    sc.wait(100)
+    sc.chk()
+    return sc
+
+
 SCENARIOS = (
     ("events", scenario_events),
     ("peers", scenario_peers),
@@ -619,6 +721,7 @@ SCENARIOS = (
     ("reset", scenario_reset),
     ("drive", scenario_drive),
     ("lookup", scenario_lookup),
+    ("control", scenario_control),
 )
 
 

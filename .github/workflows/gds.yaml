@@ -19,6 +19,10 @@ jobs:
         with:
           pdk: ihp-sg13cmos5l # or ihp-sg13g2
 
+      # The flow may swap a hand-placed hold-delay cell for a buffer without an error, so the final netlist is checked.
+      - name: Check the hold-delay cells of the routed netlist
+        run: python3 -I -B tools/verify/top/check_dly.py --expect 116 runs/wokwi/final/nl/*.nl.v
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04

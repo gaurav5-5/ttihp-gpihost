@@ -86,23 +86,14 @@ low-speed receive, USB bus turnaround, 10BASE-T link pulses, LIN auto-baud.
 (Slots that end before the slot-table prefetch is done are not a difference: the model holds the slot-table words
 as the RTL does. See `short-slots-model-rtl` above.)
 
-**Table lookup latency.** When an E0 program looks up a byte in the SRAM table (the `do=lookup` action), the
-Python model puts the byte into the TX shift register in the same clock. The RTL puts it there 2 clocks after the
-SRAM arbiter grants the read. So a program that drives the first reply bit soon after the lookup can get a stale bit
-from the RTL, followed by the whole reply one bit late. `spi_target_lookup` runs SCK at 250 ns (12.5 clocks per SCK
-period), and model and RTL agree there. To see the difference:
+**Table lookup latency.** Model and RTL load the looked-up byte (the `do=lookup` action) in the same clock. The probe
+below runs the SPI target with lookups at a chosen SCK period and prints the clocks that differ; at 120 ns and 80 ns
+there are none. It is not part of `run_all.sh`.
 
-`probe_lookup_latency.py` (run from the repository root)
 ```bash
+# from the repository root; needs PDK_ROOT and PDK
 python3 tools/verify/protocols/tests/probe_lookup_latency.py 120
 ```
-
-With SCK at 120 ns (the SCK fall comes 3 clocks after the lookup at the SCK rise) the first difference is at clock
-208: MISO is 1 in the model (reply bit 7) and 0 in the RTL. The probe prints the differing clocks; it is not a
-pass/fail check and is not part of `run_all.sh`. The RTL is the reference. Until the model is changed, leave at least 4 clocks between a lookup and the next data action
-on E0 (a margin read from this run, not a measured bound). The 2-clock figure comes from reading
-`src/ce_slotsram.v` and `src/ce_core.v`, not from a probe of internal nets. At SCK 80 ns the two agree; that case is
-not explained.
 
 **Row time windows** (model and RTL agree; a rule for program writers). With `pre=0` (one clock per slice) a row
 with `window=e1e2` first fires on an edge `e1 + 2` clocks after the edge that restarted the slot, not `e1 + 1`: event

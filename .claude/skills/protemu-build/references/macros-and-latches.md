@@ -49,14 +49,14 @@ Start from `src/config.json` and `src/pdn_cfg.tcl`. The keys:
 |---|---|
 | `MACROS` | one entry per macro type: `instances` (name, `location` [x, y] in µm, `orientation`), and the PDK files `gds`, `lef`, `spice` (the `cdl`), `lib` per corner pattern (`*_typ_*`, `*_fast_*`, `*_slow_*`), written as `pdk_dir::libs.ref/sg13cmos5l_sram/...` |
 | `PDN_MACRO_CONNECTIONS` | two lines per instance: `"sram0 VPWR VGND VDD! VSS!"` and `"sram0 VPWR VGND VDDARRAY! VSS!"` |
-| `PDN_CFG` | `"dir::pdn_cfg.tcl"`: our Tcl power script, based on LibreLane's stock script (Apache-2.0, header kept) |
+| `PDN_CFG` | `"dir::pdn_cfg.tcl"`: our Tcl power script: LibreLane 3.1.0.dev4's stock `pdn_cfg.tcl` (its Apache-2.0 header kept) with our own section at the end that lays the stripes through the macro's supply columns and checks them (procedures `gpih_*`, log marker `GPIHPDN`) |
 | `FP_PDN_VPITCH` 67.44, `FP_PDN_VWIDTH` 2.1, `FP_PDN_VSPACING` 3.52, `FP_PDN_VOFFSET` 40.2 | stripe grid matched to the x32 macros' supply columns. Valid for the placement below; a different x position needs a new offset |
 | `RUN_KLAYOUT_DRC` 1, `ERROR_ON_KLAYOUT_DRC` 1, `KLAYOUT_DRC_RUNSET` | DRC inside the flow, as the probe does |
 | `RUN_MAGIC_DRC` 0, `ERROR_ON_ILLEGAL_OVERLAPS` 0 | as in the probe |
 
 Placement rules that the recipe depends on:
 
-- Orientation `FS` (flipped, pins up) for macros at the bottom edge and `N` (pins down) for macros above; the Tcl script accepts only these two.
+- Orientation `FS` (flipped, pins up) for macros at the bottom edge and `N` (pins down) for macros above; the Tcl script stops with an error that names the orientation for a 90-degree rotation. `FS` is the orientation of the full layouts; `N`, `S` and `FN` were run only through the power-grid step.
 - x position 3.36 plus a whole multiple of the stripe pitch 67.44, so the same stripe grid lands on every macro's columns (the probe uses 3.36 and 3.36 + 8 x 67.44 = 542.88). y a multiple of the row height 3.78.
 - Leave a corridor between macro columns for routing: the probe leaves 122.9 µm.
 - **Put all macros in one row at the bottom edge, logic in one open region above them.** Do not stack a second macro row: it walls off the logic near the pads from the logic at the macro pin faces. Measured (probe `sram-e2`, four macros in two rows, 1 Dec 2026): global-route overflow 419 with under 28 % track usage, 54 % of it on blocked tracks over the macros and 27 % on the pin faces, carried by 6 to 16 nets that cross a macro; detailed routing then ends with 50 to 55 shorts after 70 to 85 min. Lower density did not cure it (450 / 198 / 1,362 at 50 / 40 / 30 %), and extra `ROUTING_OBSTRUCTIONS` changed nothing because the macro LEF already blocks the area. The one-row layout reaches overflow 0 with 2 and with 3 macros.
@@ -71,7 +71,7 @@ grep -c "GPIHPDN BAD" <working-copy>/logs/<tag>-pdn.flow.log      # must be 0
 grep "stripe(s)" <working-copy>/logs/<tag>-pdn.flow.log           # one line per supply pin, 3 per macro
 ```
 
-Verified on this host for four macros: 12 of 12 supply pins with 6 stripes each, no `GPIHPDN BAD`, 0 power-grid violations, 28 s.
+Verified on this host (21 Dec 2026, one 256x32 macro): 3 of 3 supply pins with 6 stripes each, no `GPIHPDN BAD`, 0 power-grid violations. The script loops over all macros, but only one macro of this type has been run.
 
 The full run of that probe (`sram-3x`, tag `sram3x-20`, 20 ns, 1 Dec 2026) also passed: all 72 steps in 12 min 49 s, routing DRC 0, in-flow KLayout DRC 0 (6.5 min of the run, 5.1 GB peak), LVS match, no setup or hold violation at any corner. The loop from a macro's output to its own address through one multiplexer has +12.3 ns of slack at the slow corner (about 130 MHz). What it showed besides:
 

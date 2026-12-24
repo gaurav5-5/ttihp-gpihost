@@ -7,13 +7,13 @@ What it proves: the four shell modules between the pins and the engines behave a
 - **Stream FIFOs** (`gp_stream_fifos`, `gp_fifo`): counts, overflow flags and pipe routing.
 - **Pin matrix** (`gp_pinmat`): input and output selection, the glitch filter and open drain.
 
-Every check reads the design only at its ports.
+The checks read the design at its ports, with two exceptions: `tb_host_link.v` also reads the link's state and response byte, and the formal properties sit inside `src/gp_pinmat.v`.
 
 Command, from anywhere:
 
 ```bash
 # README.md
-PDK_ROOT=<pdk root> PDK=ihp-sg13cmos5l bash tools/verify/shell/run_all.sh          # full run, about 16 min
+PDK_ROOT=<pdk root> PDK=ihp-sg13cmos5l bash tools/verify/shell/run_all.sh          # full run, 100 minutes to 2 hours
 PDK_ROOT=<pdk root> PDK=ihp-sg13cmos5l bash tools/verify/shell/run_all.sh quick    # no margin sweep, no mutants
 ```
 
