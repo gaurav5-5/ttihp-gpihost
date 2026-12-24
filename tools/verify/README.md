@@ -10,6 +10,7 @@ check and a final count, and exits non-zero on any failure. Tools are found on `
 | `blocks/` | The engine blocks (time-slice core, SRAM and latch slot tables, lookup) and the LUT fabric behave as specified in RTL simulation | `tools/verify/blocks/run_blocks.sh` |
 | `top/` | The chip top lints clean, elaborates with one SRAM macro and 116 hold-delay cells, the smoke frame lists of the cocotb test are what the toolchain writes, and the stopped-clock power-on test passes. `run_mutants_top.py` plants faults in the top and reports which of them these checks and the cocotb test catch | `tools/verify/top/run_top_checks.sh` |
 | `protocols/` | Protocol scenarios (programs, host frames, pin stimulus) give the same results on the RTL and on the reference model in `tools/gpihost` | `tools/verify/protocols/run_all.sh` |
+| `micropython/` | The MicroPython host of `tools/micropython/` loads programs and exchanges FIFO words with the RTL: real firmware on an emulated RP2040 at a 50 MHz chip clock, with planted faults caught | `tools/verify/micropython/run_emulated.sh` |
 
 Related checks outside this directory:
 

@@ -1,0 +1,7 @@
+# toggle.pdl: E2 drives its signal 0 high and low in turn, one clock each (the first test of docs/info.md).
+ctrl   pre=0 msb=0
+timing T1 period=1
+char   HI e0=d1
+char   LO e0=d0
+slot   S0 timing=T1 next=S1 s0=HI
+slot   S1 timing=T1 next=S0 s0=LO
