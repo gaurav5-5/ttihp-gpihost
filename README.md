@@ -7,7 +7,7 @@ microcontroller or an FPGA, loads programs over a 4-pin serial link. Two time-sl
 4-input lookup tables then drive and sample 20 protocol pins by themselves, so the host does not have to bit-bang the
 protocol. No protocol is built into the silicon: a different program gives a different protocol.
 
-**Status (15 Dec 2026).** The layout of the current sources routes, meets timing at 50 MHz at all three corners and
+**Status (21 Dec 2026).** The layout of the current sources routes, meets timing at 50 MHz at all three corners and
 passes the Tiny Tapeout precheck run locally (10 of 10). Every chip test passes on the RTL and on the routed netlist.
 No silicon exists. The RTL freezes on 31 Dec 2026; the figures on this page will then be replaced by those of the
 final layout. <!-- FREEZE: replace with the final layout and the GitHub gds run of the final commit -->
@@ -74,26 +74,27 @@ the chip knows any of these protocols. <!-- FREEZE: pick the final story, ideall
 | What is it, and how do I drive it? | [Datasheet](docs/info.md): pins, host link, address map, host rules, a first test |
 | Why is it built this way? | [Architecture](docs/architecture.md) |
 | Could I write a new protocol for it? | [Write a protocol](docs/programming.md); the toolchain reference manual in [`docs/gpihost-tools/`](docs/gpihost-tools/) (PDF) |
-| How do you know it works? | [Verification suites](tools/verify/README.md), [chip tests](test/README.md), the sign-off status below |
+| How do you know it works, and what is not verified? | **[How GPIHost was verified](docs/verification.md)**; the [suites](tools/verify/README.md), [chip tests](test/README.md), the sign-off status below |
+| How was AI used? | [Section 17 of the verification page](docs/verification.md#17-how-ai-was-used), with a dated log |
 | Where is the RTL? | [`src/`](src/); `info.yaml` lists its files |
 | How was the layout made and checked? | [Layout and precheck tools](tools/README.md) |
 
-<!-- FREEZE: add the write-up, the protocol list, the limits page and the use of AI tools when they are committed -->
+<!-- FREEZE: add the protocol list and the limits page when they are committed -->
 
 ## Sign-off status
 
-From the local layout run of 15 Dec 2026 (LibreLane 3.1.0.dev4, clock 20 ns). Corners: slow 1.08 V 125 C, typical
+From the local layout run of 21 Dec 2026 (LibreLane 3.1.0.dev4, clock 20 ns). Corners: slow 1.08 V 125 C, typical
 1.20 V 25 C, fast 1.32 V -40 C.
 
 | Check | Result |
 |---|---|
-| Setup | Met at every corner. Smallest margin on a path that ends at a flip-flop: +2.161 ns (slow corner) |
-| Hold | Met at every corner. Smallest margin: +0.132 ns (fast corner) |
+| Setup | Met at every corner. Smallest margin on a path that ends at a flip-flop: +2.237 ns (slow corner) |
+| Hold | Met at every corner. Smallest margin: +0.175 ns (fast corner) |
 | Routing design rules, layout against netlist (LVS), antenna | 0, 0, 0 |
 | Tiny Tapeout precheck, run locally | 10 of 10, the KLayout SG13CMOS5L design-rule check included |
-| Gate-level test of the routed netlist | 7 of 7 |
-| Area | Placed cells 588,764 um2 plus the SRAM macro; 52.8 % of the tile |
-| Reported, not repaired | 86 pins over the slew limit at the slow corner (10 typical, 1 fast); 1 or 2 SRAM output pins over the capacitance limit |
+| Gate-level test of the routed netlist | 8 of 8 |
+| Area | Placed cells 590,025 um2 plus the SRAM macro; 52.9 % of the tile |
+| Reported, not repaired | 86 pins over the slew limit at the slow corner (10 typical, 2 fast); no pin over the capacitance limit |
 | Not done | Simulation with back-annotated delays, Magic design-rule check, the precheck on the Tiny Tapeout servers, silicon |
 
 The chip has thousands of latches, and the timing tool lets a path borrow time across an open latch, so its summary
@@ -106,7 +107,7 @@ this table. <!-- FREEZE: link the gds run and its commit -->
 | Path | What it holds | Command |
 |---|---|---|
 | `src/` | The GPIHost RTL and its flow settings (`config.json`); `info.yaml` lists its files. The `gds` job hardens it | (GitHub action) |
-| `test/` | cocotb tests of the whole chip through its pins: `test.py` (smoke test) and `test_paths.py` (six path tests) | `cd test && make` |
+| `test/` | cocotb tests of the whole chip through its pins: `test.py` (smoke test) and `test_paths.py` (seven path tests) | `cd test && make` |
 | `tools/verify/shell/` | Test benches of the host link, configuration bridge, stream FIFOs and pin matrix | `bash tools/verify/shell/run_all.sh` |
 | `tools/verify/blocks/` | Test benches of the engine blocks and the LUT fabric | `bash tools/verify/blocks/run_blocks.sh` |
 | `tools/verify/top/` | Checks of the chip top: lint, stopped-clock power-on, the frame lists of the tests, planted faults | `tools/verify/top/run_top_checks.sh` |
@@ -150,4 +151,6 @@ real chip. Learn more at https://tinytapeout.com.
 Apache-2.0, see [`LICENSE`](LICENSE). Parts that come from elsewhere keep their own headers:
 
 - The project skeleton (GitHub workflows, `test/` harness) comes from the Tiny Tapeout IHP project template.
+- `src/pdn_cfg.tcl` is LibreLane 3.1.0.dev4's stock power-grid script (Apache-2.0, its header kept) with our own section
+  at the end that connects the SRAM macro.
 - `test/models/RM_IHPSG13_1P_*.v` are copies of the SRAM simulation models of the IHP Open PDK (Apache-2.0).

@@ -6,7 +6,7 @@ is one stretch of protocol time, for example one bit: how long it lasts, what ea
 to four points inside it, and which conditions make the engine leave it early. Logic that is not a
 timeline (glue, small counters, bit coding) goes into the lookup-table block instead.
 
-[Registers, frames and address map](info.md) · [How it was verified](../tools/verify/README.md) · [Toolchain reference (PDF)](gpihost-tools/GPIH-TR-001_gpihost-toolchain-reference_v0.3.0.pdf)
+[Registers, frames and address map](info.md) · [How it was verified](verification.md) · [Toolchain reference (PDF)](gpihost-tools/GPIH-TR-001_gpihost-toolchain-reference_v0.3.0.pdf)
 
 ```text
  host (microcontroller or FPGA)
@@ -37,7 +37,7 @@ timeline (glue, small counters, bit coding) goes into the lookup-table block ins
 | Stage | Status |
 |---|---|
 | RTL simulation | Done, every block and the whole chip |
-| Synthesis and layout | Done: routed, timing met at 50 MHz at three corners, which are the slow, typical and fast combinations of voltage and temperature (layout of 15 December 2026) |
+| Synthesis and layout | Done: routed, timing met at 50 MHz at three corners, which are the slow, typical and fast combinations of voltage and temperature (layout of 21 December 2026) |
 | Gate-level simulation | Done with functional cell models, no extracted delays |
 | Silicon | None |
 
@@ -160,7 +160,6 @@ Per engine there is one 32-bit receive shift register, one 32-bit transmit shift
 6-bit bit counter, a checksum register with a programmable polynomial of 1 to 16 bits, a
 run-length counter for bit stuffing, and tables for 24 waveform characters, 8 timing sets, 16
 reaction rows and 6 condition cells. The word formats are in the toolchain reference.
-<!-- FREEZE: link the verification write-up at the top and in "What has been built" once it is committed -->
 <!-- FREEZE: E2 gets a 32-bit shift register; the register list of this paragraph changes -->
 
 ## E0 and E2: the same engine with two kinds of slot memory
@@ -316,36 +315,36 @@ The exact frames and the rules for the host are in [info.md](info.md).
 
 One Tiny Tapeout tile of 8x4, IHP SG13 CMOS5L. Three sets of figures, from three stages.
 
-**1. The tile after layout** (layout of 15 December 2026, LibreLane 3.1.0.dev4, clock 20 ns):
+**1. The tile after layout** (layout of 21 December 2026, LibreLane 3.1.0.dev4, clock 20 ns):
 
 | Item | Area, µm² | Share of the tile core |
 |---|---|---|
 | Tile core | 1,208,170 | 100 % |
-| Placed standard cells | 588,764 | 48.7 % |
+| Placed standard cells | 590,025 | 48.8 % |
 | SRAM macro | 49,488.5 | 4.1 % |
-| **Used** | **638,252** | **52.8 %** |
+| **Used** | **639,513** | **52.9 %** |
 
 The rest is not spare logic area. Signals route on three metal layers and only one of them runs
-horizontally. In this layout that layer is 57.4 % used (the two vertical layers 49.4 % and
-12.1 %), with no overflow. The three-engine probe failed at 86 %.
+horizontally. In this layout that layer is 57.4 % used (the two vertical layers 49.2 % and
+12.3 %), with no overflow. The three-engine probe failed at 86 %.
 
 | Result of the same layout | Value |
 |---|---|
-| Smallest setup margin, slow corner (1.08 V, 125 °C), paths ending at flip-flops | +2.161 ns of 20 ns |
-| Smallest hold margin, fast corner (1.32 V, -40 °C) | +0.132 ns |
+| Smallest setup margin, slow corner (1.08 V, 125 °C), paths ending at flip-flops | +2.237 ns of 20 ns |
+| Smallest hold margin, fast corner (1.32 V, -40 °C) | +0.175 ns |
 | Routing design-rule errors, antenna violations | 0, 0 |
 
 **2. What the placed cells are** (same layout):
 
 | Kind of cell | Area, µm² | Share |
 |---|---|---|
-| Storage: latches and flip-flops | 222,567 | 37.8 % |
-| Logic gates | 173,852 | 29.5 % |
-| Clock tree buffers | 85,832 | 14.6 % |
-| Buffers added for timing | 58,540 | 9.9 % |
-| Other buffers and inverters | 38,594 | 6.6 % |
+| Storage: latches and flip-flops | 222,567 | 37.7 % |
+| Logic gates | 173,827 | 29.5 % |
+| Clock tree buffers | 85,832 | 14.5 % |
+| Buffers added for timing | 59,870 | 10.1 % |
+| Other buffers and inverters | 38,605 | 6.5 % |
 | Clock gates of the latch words | 8,301 | 1.4 % |
-| Antenna cells | 1,078 | 0.2 % |
+| Antenna cells | 1,023 | 0.2 % |
 
 The synthesised netlist of this layout has 5,610 latches, 1,011 flip-flops and 305 clock gates
 in 443,351 µm² of cells. Layout adds the clock tree and the buffers.

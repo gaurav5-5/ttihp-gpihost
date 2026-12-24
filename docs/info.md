@@ -333,9 +333,9 @@ Tiny Tapeout pins and checks, in order:
    bytes from the pin. This is the check of the SRAM engine that also runs
    on the netlist.
 
-`test/test_paths.py` adds six path tests, one per scenario file
+`test/test_paths.py` adds seven path tests, one per scenario file
 `test/paths_<name>.trace` (`events`, `peers`, `pads`, `reset`, `drive`,
-`lookup`). Each loads a small program, runs it and compares the status words,
+`lookup`, `control`). Each loads a small program, runs it and compares the status words,
 FIFO counts, pins and LUT fabric outputs with the values of the Python cycle
 model. They reach the wires of the chip top that the smoke test does not use,
 and read no signal inside the design.
@@ -356,9 +356,9 @@ for the order.
 
 ### What has been verified
 
-The layout results below are from the layout run of 15 December 2026 (LibreLane
+The layout results below are from the layout run of 21 December 2026 (LibreLane
 3.1.0.dev4, clock 20 ns), the layout of the current sources. The simulation
-results are from 12 to 15 December 2026 on the same RTL. Timing corners: slow
+results are from 12 to 24 December 2026 on the same RTL. Timing corners: slow
 1.08 V 125 C, typical 1.20 V 25 C, fast 1.32 V -40 C.
 
 | Item | Status |
@@ -368,14 +368,14 @@ results are from 12 to 15 December 2026 on the same RTL. Timing corners: slow
 | Engines and LUT fabric, each in RTL simulation (`tools/verify/blocks/`) | 47 checks pass, 0 fail. E2 runs in lock-step with a reference engine (an earlier version of the same engine, so not an independent design) on random programs that must visit every slot and fire every reaction row. |
 | Python reference model of the whole chip (`tools/gpihost/`) | 46 pytest tests pass. |
 | Protocol scenarios (`tools/verify/protocols/`) | 16 of 16 checks pass: the model and the RTL give the same pins and FIFO words on every clock, and independent protocol checkers accept them. |
-| Chip top (`tools/verify/top/`) | 17 checks pass, 0 fail. Of 74 planted faults in the chip top, 73 are caught; the one survivor cannot be seen at any pin. |
+| Chip top (`tools/verify/top/`) | 18 checks pass, 0 fail. Of 74 planted faults in the chip top, 68 are caught by simulation, 3 by a structure check and 2 by lint only; the one survivor cannot be seen at any pin ([details](verification.md)). |
 | Synthesis in the layout flow (typical corner, cell area, before placement) | 443,351 um2, as the flow's synthesis report gives it. Measured. |
-| Layout (place and route) | Done. After placement and timing repair the cells take 588,764 um2 and the SRAM macro 49,488 um2; the tile is 52.8 % full. The router reports 0 design-rule errors and 0 antenna violations, and the layout matches the netlist (LVS, 0 differences). |
-| Static timing, all three corners | No setup and no hold violation. Smallest setup margin on a path that ends at a flip-flop: +2.161 ns (slow corner). Smallest hold margin: +0.132 ns (fast corner). The flow repairs slew after global routing; 86 pins are still over the slew limit at the slow corner (10 typical, 1 fast), and 1 or 2 SRAM output pins, depending on the corner, are over the capacitance limit (worst 0.0651 pF against 0.0640 pF). Both are reported, not repaired. |
+| Layout (place and route) | Done. After placement and timing repair the cells take 590,025 um2 and the SRAM macro 49,488 um2; the tile is 52.9 % full. The router reports 0 design-rule errors and 0 antenna violations, and the layout matches the netlist (LVS, 0 differences). |
+| Static timing, all three corners | No setup and no hold violation. Smallest setup margin on a path that ends at a flip-flop: +2.237 ns (slow corner). Smallest hold margin: +0.175 ns (fast corner). The flow repairs slew after global routing; 86 pins are still over the slew limit at the slow corner (10 typical, 2 fast; the fast ones are SRAM data inputs, at most 39 ps over a 0.380 ns limit). They are reported, not repaired. No pin is over the capacitance limit. |
 | Hand-placed hold-delay cells of the latch write-data stages | All 116 are present and connected in the final netlist (`tools/verify/top/check_dly.py`). |
 | Design-rule check | The Tiny Tapeout precheck, run locally, passes 10 of 10 checks, the KLayout SG13CMOS5L design-rule check included. Local KLayout 0.30.12; the submission precheck uses 0.30.8. The Magic design-rule check was not run. |
-| Full-chip RTL test (`test/`, see above) | 7 of 7 tests pass (`test.py` and the six path tests). |
-| Gate-level simulation | The same 7 tests pass on the netlist of the routed layout (step 6 of `test.py` reads internal signals and is skipped). Functional cell models, no back-annotated delays. |
+| Full-chip RTL test (`test/`, see above) | 8 of 8 tests pass (`test.py` and the seven path tests). |
+| Gate-level simulation | The same 8 tests pass on the netlist of the routed layout (step 6 of `test.py` reads internal signals and is skipped). Functional cell models, no back-annotated delays. |
 | Simulation with back-annotated delays, Magic design-rule check, the precheck on the Tiny Tapeout servers | Not done. |
 | Silicon | Not available. |
 
