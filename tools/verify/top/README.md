@@ -33,6 +33,10 @@ What it proves, for the GPIHost top in `src/` (module `tt_um_gaurav5_5_gpihost`)
    - With `TB_LCLR=0` and `TB_SKIP_OVERWRITE=1` the load of the LUT fabric is left out, and the test bench must
      report a failure. This shows that it can see a word that was not overwritten.
 
+`check_sram_gap.py <macro.gds>` is run by hand, because it needs the PDK and the Python module `klayout`. It reads the GDS of the SRAM
+and checks that no Metal4 or via lies under or beside a supply stripe where the stripe crosses from the `VDD!` to the `VDDARRAY!` columns
+(see `gpih_bridge_gap` in `src/pdn_cfg.tcl`).
+
 Command (from anywhere): `tools/verify/top/run_top_checks.sh`. It prints one line per check and
 `checks: N passed, M failed`, and exits non-zero on any failure. Outputs go to `tools/verify/top/out/`.
 

@@ -333,6 +333,37 @@ proc gpih_follow_stripe {carriers lo hi hole_limit} {
     return [list "" $holes [lsort -unique $labels]]
 }
 
+# Add one stripe piece (die coordinates) that joins two pin columns of the same net to the shape of the pin "label".
+# Why: the LEF of the SRAM blocks Metal4 between the VDD! and the VDDARRAY! columns, although its
+# GDS has no Metal4 there (tools/verify/top/check_sram_gap.py checks that for every stripe). Since
+# 2026, OpenROAD's check_power_grid reports a stripe over such an obstruction as a short (PSM-0043)
+# and LibreLane stops; it leaves out areas that belong to a pin of the macro. The piece added here
+# is the stripe's own metal, already checked by gpih_follow_stripe. The rest of the obstruction
+# stays in force for the check and the router. Only the flow's database changes, not the LEF or the
+# GDS. (OpenROAD cannot delete an obstruction of a macro.)
+proc gpih_bridge_gap {inst label layer x1 y1 x2 y2} {
+    set outline [$inst getBBox]
+    set facing [$inst getOrient]
+    if { $facing eq "R0" || $facing eq "MX" } {
+        set px1 [expr {$x1 - [$outline xMin]}]
+        set px2 [expr {$x2 - [$outline xMin]}]
+    } else {
+        set px1 [expr {[$outline xMax] - $x2}]
+        set px2 [expr {[$outline xMax] - $x1}]
+    }
+    if { $facing eq "R0" || $facing eq "MY" } {
+        set py1 [expr {$y1 - [$outline yMin]}]
+        set py2 [expr {$y2 - [$outline yMin]}]
+    } else {
+        set py1 [expr {[$outline yMax] - $y2}]
+        set py2 [expr {[$outline yMax] - $y1}]
+    }
+    set pin_name [lindex [split $label "/"] end]
+    set shape [lindex [[[$inst getMaster] findMTerm $pin_name] getMPins] 0]
+    odb::dbBox_create $shape [[ord::get_db_tech] findLayer $layer] $px1 $py1 $px2 $py2
+    puts "GPIHPDN bridge: pin $label extended by macro x [gpih_um $px1]..[gpih_um $px2] y [gpih_um $py1]..[gpih_um $py2] on $layer"
+}
+
 # The check, run once the stripes are in the database. Rules, for every macro: each of its supply
 # pins is tied to a net; each wire on the stripe layer that overlaps the macro sits wholly inside
 # supply rectangles that carry that wire's net (gaps up to gpih_hole_limit_um between two such
@@ -394,6 +425,9 @@ proc gpih_verify_macro_supply {} {
             foreach h $holes {
                 puts "GPIHPDN note: $what spans the gap y [gpih_um [lindex $h 0]]..[gpih_um [lindex $h 1]] between two rectangles of the same net"
             }
+            foreach h $holes {
+                gpih_bridge_gap [$design findInst $name] [lindex $labels 0] $layer $sx1 [lindex $h 0] $sx2 [lindex $h 1]
+            }
             foreach label $labels {
                 dict incr served $label
             }
@@ -448,6 +482,10 @@ proc gpih_hold_macros_free {builder args} {
 # The hooks wrap two of the four stages that OpenROAD's pdngen runs one after the other:
 # pdn::check_setup, pdn::build_grids, pdn::write_to_db, pdn::reset_shapes. They are installed
 # once; reading this file a second time in the same process leaves them as they are.
+# Up to spring 2026 pdngen called the four stages itself (LibreLane 3.1.0.dev4). Later versions
+# (LibreLane 3.1.0) call pdn::run_pdngen, which runs all four in compiled code, where a hook on a stage
+# has no effect. There pdn::run_pdngen is replaced by the same four calls in Tcl.
+# A version of pdngen that uses neither form is an error here: without the hooks the macro has no supply.
 if { [info commands ::gpih_stage_build_grids] eq "" } {
     rename ::pdn::build_grids ::gpih_stage_build_grids
     proc ::pdn::build_grids {args} {
@@ -459,5 +497,18 @@ if { [info commands ::gpih_stage_build_grids] eq "" } {
         set result [::gpih_stage_write_to_db {*}$args]
         gpih_verify_macro_supply
         return $result
+    }
+
+    set pdngen_body [info body ::pdngen]
+    if { [string first "pdn::run_pdngen" $pdngen_body] >= 0 } {
+        rename ::pdn::run_pdngen ::gpih_compiled_run_pdngen
+        proc ::pdn::run_pdngen {trim add_pins failed_via_report} {
+            ::pdn::check_setup
+            ::pdn::build_grids $trim
+            ::pdn::write_to_db $add_pins $failed_via_report
+            ::pdn::reset_shapes
+        }
+    } elseif { [string first "pdn::build_grids" $pdngen_body] < 0 } {
+        error "GPIHPDN BAD this version of pdngen calls neither pdn::run_pdngen nor pdn::build_grids; the macro would get no supply"
     }
 }

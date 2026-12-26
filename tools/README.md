@@ -62,7 +62,7 @@ The submission's precheck runs on GitHub. The local image differs from it:
 | KLayout | 0.30.12 | 0.30.8 |
 | gdstk | 0.9.56 | 0.9.52 |
 | numpy | 2.3.5 | 1.26.4 |
-| LibreLane (flow) | 3.1.0.dev4 | 3.1.0.dev8 |
+| LibreLane (flow) | 3.1.0.dev4 | 3.1.0 |
 
 None of these differences was shown harmless by running the GitHub environment locally. A local pass is evidence, not the verdict: the GitHub precheck is. Re-sync `tt/` and re-read its check list before sign-off.
 

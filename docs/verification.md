@@ -91,6 +91,7 @@ Each layer has its own suite. A suite prints one line per check and a final coun
 | Chip through its pins | cocotb tests, expected values from the model | 8 of 8 (24 Dec) | `cd test && make -B` |
 | Protocols | model against RTL; protocol checkers | 16 passed | `tools/verify/protocols/run_all.sh` |
 | Netlist | delay cells present and connected | 116 of 116 (21 Dec) | `python3 tools/verify/top/check_dly.py <netlist> --expect 116` |
+| SRAM supply | no metal of the SRAM in the way of the supply stripes | 6 of 6 gaps (25 Dec) | `python3 tools/verify/top/check_sram_gap.py <macro.gds>` |
 | Layout | timing by path class, precheck, antenna | section 12 (21 Dec) | `bash tools/timing/path_slack.sh <run-dir>`, `bash tools/precheck/run_precheck.sh <run-dir>` |
 | Gate level | the pin tests on the routed netlist | 8 of 8 (24 Dec) | `cd test && make -B GATES=yes` |
 
@@ -541,6 +542,7 @@ All dates are December 2026. "Got wrong" is what the AI's own claim or work had 
 | 23 | 12 Dec | chip | Two pin-matrix registers decoded 5 of 6 address bits (not reachable from the host) | review of the register reduction | `7aa2e31`, with two new planted faults |
 | 24 | 20 Dec | test | Both fault runners count a time-out as "caught" | audit of the AI's decisions | **open**; a corrected runner exists, not merged |
 | 25 | 6 Dec | chip | A block load writes each word before the frame's check byte is tested | independent audit, reproduced in simulation | **open** (section 19) |
+| 26 | 24 Dec | flow | The first GitHub layout build failed: the SRAM and many cells had no supply. LibreLane 3.1.0 on GitHub runs `pdngen` in one compiled step, so the hooks of `src/pdn_cfg.tcl` never ran; LibreLane 3.1.0.dev4, used locally, still ran them | the power check of the GitHub build | `src/pdn_cfg.tcl` works with both versions and stops with an error if its hooks cannot run |
 
 ## 19. What is not verified
 
